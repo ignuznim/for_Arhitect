@@ -1,4 +1,7 @@
-/* 로컬 프록시 서버(server/server.js) 호출. 서버가 없으면 수동 입력 모드로 동작한다. */
+/* 외부 데이터 연결
+ *  - 브이월드: 설정에 인증키가 있으면 브라우저에서 직접 호출(GitHub Pages). 없으면 로컬 서버 프록시.
+ *  - 법령 개정 현황: GitHub Actions가 매일 생성하는 data/law-status.json 을 읽음. 없으면 로컬 서버.
+ */
 window.AP = window.AP || {};
 
 AP.Api = {
@@ -13,9 +16,25 @@ AP.Api = {
     if (!res.ok || data.error) throw new Error(data.error || `HTTP ${res.status}`);
     return data;
   },
-  health() { return this.get('/api/health'); },
-  searchAddress(q) { return this.get('/api/address', { q }); },
-  parcel(params) { return this.get('/api/parcel', params); },
+
+  /* 사용 가능한 연결 확인 */
+  async caps() {
+    const c = { vworld: '', law: '', server: null, lawStatus: null };
+    if (AP.VWorld.key()) c.vworld = 'direct';
+    try {
+      const r = await fetch('data/law-status.json', { cache: 'no-store' });
+      if (r.ok) { c.lawStatus = await r.json(); c.law = 'file'; }
+    } catch (_) { /* 없음 */ }
+    try {
+      c.server = await this.get('/api/health');
+      if (!c.vworld && c.server.vworld) c.vworld = 'server';
+      if (!c.law && c.server.law) c.law = 'server';
+    } catch (_) { /* 서버 없음 */ }
+    return c;
+  },
+
+  searchAddress(q, caps) { return caps.vworld === 'direct' ? AP.VWorld.searchAddress(q) : this.get('/api/address', { q }); },
+  parcel(params, caps) { return caps.vworld === 'direct' ? AP.VWorld.parcel(params) : this.get('/api/parcel', params); },
   law(q) { return this.get('/api/law', { q }); },
 };
 
@@ -23,7 +42,6 @@ AP.Api = {
 AP.parseLandUse = (names) => {
   const joined = names.join(' | ');
   let zone = '';
-  // 긴 이름부터 매칭 (예: '제2종일반주거지역'이 '일반주거'보다 우선)
   const zones = AP.ZONES.slice().sort((a, b) => b.name.length - a.name.length);
   for (const z of zones) if (names.some((n) => n.replace(/\s/g, '').includes(z.name))) { zone = z.code; break; }
   const flags = AP.FLAGS.filter((f) => f.keywords.some((k) => joined.includes(k))).map((f) => f.id);

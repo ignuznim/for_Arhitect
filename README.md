@@ -13,7 +13,22 @@
 - 경과규정이나 특례가 있는 조항은 개별 버전으로 고정할 수 있습니다.
 - **법규 DB** 탭의 '개정 확인'은 국가법령정보센터에서 각 법령의 현행 시행일자를 조회합니다. DB 기준일 이후 개정된 법령이 있으면 경고를 띄웁니다. 개정 내용을 확인한 뒤 '버전 추가'로 새 값을 등록하면 코드를 고치지 않고도 DB를 최신으로 유지할 수 있습니다.
 
-## 실행
+## 사용 방법 (GitHub Pages)
+
+설치 없이 아래 주소로 바로 사용합니다(저장소 Settings → Pages 활성화 필요).
+
+**https://ignuznim.github.io/for_Arhitect/**
+
+- 프로젝트 데이터는 사용하는 브라우저(localStorage)에 저장됩니다. 다른 PC로 옮기거나 백업할 때는 '프로젝트 내보내기(JSON)'를 쓰세요.
+- **브이월드**: 법규 DB → 연결 설정에 인증키를 입력하면, 주소로 토지이용계획을 자동 조회합니다. 인증키는 그 브라우저에만 저장되고 저장소에는 올라가지 않습니다.
+  - 인증키 신청 시 서비스URL: `https://ignuznim.github.io`
+  - 사용 API: 검색, 2D데이터, 국가중점
+- **법령 개정 확인**: 저장소 Settings → Secrets and variables → Actions에 `LAW_OC`(국가법령정보 OC 값)를 등록하세요.
+  - GitHub Actions(`법령 개정 확인`)가 매일 국가법령정보센터를 조회합니다.
+  - 결과는 `data/law-status.json`에 커밋되고, 앱의 법규 DB 탭에 '개정 확인 필요'로 표시됩니다.
+  - Actions 탭에서 수동으로 실행할 수도 있습니다.
+
+## 로컬 실행 (선택)
 
 ```bash
 cp .env.example .env   # 인증키 입력(선택)
@@ -21,10 +36,7 @@ node server/server.js  # http://localhost:8787
 ```
 
 - Node 18 이상이 필요하고, 의존성은 없습니다.
-- 인증키가 없어도 **수동 입력 모드**로 모든 기능을 쓸 수 있습니다. 이때 용도지역과 지역지구는 토지이음에서 확인해 직접 입력합니다.
-- `VWORLD_KEY`를 넣으면 주소 검색, 필지(PNU), 토지이용계획, 토지특성(면적·지목)을 자동으로 조회합니다.
-- `LAW_OC`를 넣으면 국가법령정보센터에서 개정 여부를 확인합니다.
-- 데이터는 브라우저 localStorage에 저장됩니다. 프로젝트는 JSON으로 내보내고 가져올 수 있습니다.
+- 로컬 서버는 브이월드·국가법령정보 API를 대신 호출하는 프록시 역할도 합니다.
 
 ## 구조
 
@@ -37,7 +49,9 @@ js/engine/law.js      기준일·조항 고정에 따른 버전 선택
 js/engine/review.js   법규 검토 엔진
 js/engine/schedule.js 일정 계산(전진/후진, 주공정)
 js/app.js             화면
-server/server.js      정적 서버 + 브이월드·국가법령정보 API 프록시
+server/server.js      (선택) 로컬 서버 + API 프록시
+js/vworld.js          브라우저에서 브이월드 직접 호출
+scripts/check-laws.js 법령 시행일 조회 → data/law-status.json (GitHub Actions)
 ```
 
 ## 한계 (반드시 확인)

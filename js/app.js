@@ -5,7 +5,7 @@
   const fmt = (n, d = 2) => (n == null || n === '' || !isFinite(n) ? '-' : Number(n).toLocaleString('ko-KR', { maximumFractionDigits: d }));
   const lawLink = (rule) => `https://www.law.go.kr/${rule.ordinance ? '자치법규' : '법령'}/${encodeURIComponent(rule.law.split(' / ')[0].replace(/\s/g, ''))}`;
 
-  const state = { tab: 'project', projectId: null, addrResults: [], lawCheck: {}, server: null, addVersionFor: null, msg: '' };
+  const state = { tab: 'project', projectId: null, addrResults: [], lawCheck: {}, caps: {}, addVersionFor: null, msg: '' };
 
   /* 지역지구별 관련 법령 */
   const FLAG_LAWS = {
@@ -135,7 +135,7 @@
   /* 1. 대지 · 관련 법규 */
   function viewSite(p) {
     const s = p.site;
-    const srv = state.server;
+    const caps = state.caps || {};
     const zone = AP.zoneByCode(s.zone);
     const rules = AP.Law.applicableRules(p);
     return `
@@ -146,8 +146,8 @@
         <button class="primary" data-act="lookup">주소 조회</button>
         <a class="btn" href="https://www.eum.go.kr/web/am/amMain.jsp" target="_blank" rel="noopener">토지이음 열기 ↗</a>
       </div>
-      <p class="muted small">${srv && srv.vworld ? '브이월드 API 연결됨 — 주소 조회 시 용도지역·지역지구·대지면적을 자동 입력합니다.'
-        : '자동 조회를 쓰려면 로컬 서버(server/server.js)와 브이월드 인증키가 필요합니다. 지금은 아래 항목을 직접 입력하는 <b>수동 모드</b>입니다.'}
+      <p class="muted small">${caps.vworld ? '브이월드 API 연결됨 — 주소 조회 시 용도지역·지역지구·대지면적을 자동 입력합니다.'
+        : '자동 조회를 쓰려면 <b>법규 DB → 연결 설정</b>에 브이월드 인증키를 입력하세요. 지금은 아래 항목을 직접 입력하는 <b>수동 모드</b>입니다.'}
         ${state.msg ? `<br><b>${esc(state.msg)}</b>` : ''}</p>
       ${state.addrResults.length ? `<ul class="addr-list">${state.addrResults.map((a, i) => `<li><button data-act="pick-addr" data-i="${i}">${esc(a.title)}</button> <span class="small muted">${esc(a.parcel || '')}</span></li>`).join('')}</ul>` : ''}
       ${s.landUseRaw && s.landUseRaw.length ? `<details open><summary>토지이용계획 조회 결과 (${esc(s.lookupAt)} · PNU ${esc(s.pnu)})</summary>
@@ -417,16 +417,17 @@
   function viewLawDB(p) {
     const checked = AP.Store.checked();
     const settings = AP.Store.settings();
-    const srv = state.server;
+    const caps = state.caps || {};
+    const ls = caps.lawStatus;
     const add = state.addVersionFor && AP.ruleById(state.addVersionFor);
     return `
     <section class="card">
       <h2>법규 DB</h2>
-      <p class="muted">DB 수록 기준일 <b>${AP.DB_BASELINE}</b>. '개정 확인'을 누르면 국가법령정보센터에서 각 법령의 현행 시행일자를 조회해, DB 기준일(또는 사용자 확인일) 이후 개정된 법령을 표시합니다.
+      <p class="muted">DB 수록 기준일 <b>${AP.DB_BASELINE}</b>. 국가법령정보센터에서 각 법령의 현행 시행일자를 조회해, DB 기준일(또는 사용자 확인일) 이후 개정된 법령을 표시합니다(GitHub Actions가 매일 자동 조회).
       개정 내용을 확인한 뒤 수치가 바뀌었으면 <b>버전 추가</b>로 새 시행일의 값을 등록하고, 바뀌지 않았으면 <b>확인 완료</b>를 누르세요.</p>
       <div class="row gap">
-        <button class="primary" data-act="law-check" ${srv && srv.law ? '' : 'disabled'}>개정 확인(국가법령정보센터)</button>
-        <span class="small muted">${srv && srv.law ? '국가법령정보 API 연결됨' : '국가법령정보 API 미연결 — 로컬 서버와 LAW_OC 설정 필요. 원문 링크로 직접 확인하세요.'}</span>
+        <button class="primary" data-act="law-check" ${caps.law ? '' : 'disabled'}>개정 현황 불러오기</button>
+        <span class="small muted">${ls ? `자동 조회 결과: ${esc(AP.fmtDate(ls.generatedAt).slice(0, 10))} 기준` : caps.law ? '로컬 서버로 조회' : '자동 조회 결과 없음 — 저장소 Secrets에 LAW_OC를 등록하면 매일 자동 조회됩니다. 지금은 원문 링크로 직접 확인하세요.'}</span>
       </div>
       <table class="tbl">
         <thead><tr><th>조항</th><th>법령</th><th>버전(시행일)</th><th>법령 현행 시행일</th><th>확인일</th><th></th></tr></thead>
@@ -457,11 +458,14 @@
     </section>` : ''}
     <section class="card">
       <h3>연결 설정</h3>
-      <div class="row gap align-end">
-        <label class="fld grow"><span>API 서버 주소 (같은 서버에서 열었으면 비워두세요)</span><input id="apiBase" value="${esc(settings.apiBase)}" placeholder="예: http://localhost:8787"></label>
-        <button data-act="save-settings">저장 · 연결 확인</button>
+      <p class="muted small">인증키는 이 브라우저에만 저장되고 저장소에는 올라가지 않습니다. 브이월드 키는 등록한 서비스 URL에서만 동작합니다.</p>
+      <div class="grid3">
+        <label class="fld"><span>브이월드 인증키</span><input id="vwKey" type="password" value="${esc(settings.vworldKey || '')}" placeholder="발급받은 인증키"></label>
+        <label class="fld"><span>브이월드 등록 서비스 URL</span><input id="vwDomain" value="${esc(settings.vworldDomain || '')}" placeholder="${esc(location.origin)}"></label>
+        <label class="fld"><span>로컬 API 서버(선택)</span><input id="apiBase" value="${esc(settings.apiBase || '')}" placeholder="예: http://localhost:8787"></label>
       </div>
-      <p class="small muted">서버 상태: ${srv ? `연결됨 · 브이월드 ${srv.vworld ? '✔' : '✖'} · 국가법령정보 ${srv.law ? '✔' : '✖'}` : '연결 안 됨(수동 모드)'}</p>
+      <div class="row gap"><button class="primary" data-act="save-settings">저장 · 연결 확인</button></div>
+      <p class="small muted">연결 상태: 브이월드 ${caps.vworld === 'direct' ? '✔ 직접 호출' : caps.vworld === 'server' ? '✔ 로컬 서버' : '✖ 미설정(수동 모드)'} · 법령 개정 현황 ${caps.law === 'file' ? '✔ 자동 조회 파일' : caps.law === 'server' ? '✔ 로컬 서버' : '✖ 없음'}</p>
     </section>`;
   }
 
@@ -568,8 +572,10 @@
       }
       case 'mark-checked': { const ck = AP.Store.checked(); ck[b.dataset.rule] = AP.today(); AP.Store.saveChecked(ck); toast('확인일을 기록했습니다.'); render(); break; }
       case 'save-settings': {
-        const s = AP.Store.settings(); s.apiBase = $('#apiBase').value.trim(); AP.Store.saveSettings(s);
-        await checkServer(); toast(state.server ? '서버에 연결되었습니다.' : '서버에 연결할 수 없습니다.'); render(); break;
+        const s = AP.Store.settings();
+        s.apiBase = $('#apiBase').value.trim(); s.vworldKey = $('#vwKey').value.trim(); s.vworldDomain = $('#vwDomain').value.trim();
+        AP.Store.saveSettings(s);
+        await refreshCaps(); toast(state.caps.vworld ? '저장했습니다. 대지 탭에서 주소 조회를 해보세요.' : '저장했습니다(브이월드 미설정).'); render(); break;
       }
     }
   }
@@ -577,10 +583,10 @@
   async function lookupAddress(p) {
     if (!p.site.address) return toast('주소를 입력하세요.');
     p.site.region = AP.detectRegion(p.site.address) || p.site.region; save(p);
-    if (!(state.server && state.server.vworld)) { state.msg = '자동 조회 불가(서버/인증키 없음) — 지자체를 주소로 판별했습니다. 나머지는 직접 입력하세요.'; return render(); }
+    if (!(state.caps && state.caps.vworld)) { state.msg = '자동 조회 불가(서버/인증키 없음) — 지자체를 주소로 판별했습니다. 나머지는 직접 입력하세요.'; return render(); }
     try {
       state.msg = '조회 중…'; render();
-      const r = await AP.Api.searchAddress(p.site.address);
+      const r = await AP.Api.searchAddress(p.site.address, state.caps);
       state.addrResults = r.items || [];
       state.msg = state.addrResults.length ? '검색 결과에서 대지를 선택하세요.' : '검색 결과가 없습니다.';
       if (state.addrResults.length === 1) return pickAddress(p, state.addrResults[0]);
@@ -591,7 +597,7 @@
   async function pickAddress(p, a) {
     try {
       state.msg = '토지이용계획 조회 중…'; render();
-      const d = await AP.Api.parcel(a.pnu ? { pnu: a.pnu } : { x: a.x, y: a.y });
+      const d = await AP.Api.parcel(a.pnu ? { pnu: a.pnu } : { x: a.x, y: a.y }, state.caps);
       const parsed = AP.parseLandUse(d.landUse.map((u) => u.name));
       Object.assign(p.site, {
         address: a.road || a.title || p.site.address, jibun: a.parcel || d.jibun, pnu: d.pnu,
@@ -607,6 +613,7 @@
   }
 
   async function lawCheck() {
+    if (state.caps.lawStatus) { state.lawCheck = Object.assign({}, state.caps.lawStatus.items || {}); return render(); }
     const queries = [...new Set(AP.RULES.map((r) => r.lawQuery))];
     toast('국가법령정보센터 조회 중…');
     await Promise.all(queries.map(async (q) => {
@@ -620,8 +627,9 @@
     render();
   }
 
-  async function checkServer() {
-    try { state.server = await AP.Api.health(); } catch (err) { state.server = null; }
+  async function refreshCaps() {
+    state.caps = await AP.Api.caps();
+    if (state.caps.lawStatus) state.lawCheck = Object.assign({}, state.caps.lawStatus.items || {});
   }
 
   function download(name, content, type) {
@@ -634,7 +642,7 @@
   document.addEventListener('change', onChange);
   document.addEventListener('click', onClick);
   render();
-  checkServer().then(() => { if (state.server) render(); });
+  refreshCaps().then(render);
 
   AP._state = state; AP._render = render; // 디버그용
 })();
