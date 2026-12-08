@@ -12,7 +12,7 @@
 window.AP = window.AP || {};
 
 AP.CONFIG = {
-  vworldKey: '',
+  vworldKey: 'A638927C-7881-4FDE-9358-A416510A1576',
   vworldDomain: 'https://ignuznim.github.io',
   ghRepo: 'ignuznim/for_Arhitect',
   ghBranch: 'data',
