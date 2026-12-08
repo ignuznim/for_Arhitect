@@ -19,8 +19,11 @@
 
 **https://ignuznim.github.io/for_Arhitect/**
 
-- 프로젝트 데이터는 사용하는 브라우저(localStorage)에 저장됩니다. 다른 PC로 옮기거나 백업할 때는 '프로젝트 내보내기(JSON)'를 쓰세요.
-- **브이월드**: 법규 DB → 연결 설정에 인증키를 입력하면, 주소로 토지이용계획을 자동 조회합니다. 인증키는 그 브라우저에만 저장되고 저장소에는 올라가지 않습니다.
+- 프로젝트 데이터는 **설정 → GitHub 저장소에 프로젝트 저장**을 연결하면 GitHub 저장소에 JSON 파일로 저장됩니다(연결 전에는 브라우저에만 저장).
+  - 주소·계획 정보가 담기므로 **비공개 저장소**(예: `arch-projects`)를 따로 만들어 연결하는 것을 권장합니다.
+  - 토큰: Fine-grained personal access token, 해당 저장소만 선택, `Contents: Read and write`.
+  - 저장 위치: `projects/{프로젝트id}.json`, 사용자 법규 DB는 `projects/_lawdb.json`.
+- **브이월드**: 설정 → 외부 데이터 연결에 인증키를 입력하면, 주소로 토지이용계획을 자동 조회합니다. 인증키는 그 브라우저에만 저장되고 저장소에는 올라가지 않습니다.
   - 인증키 신청 시 서비스URL: `https://ignuznim.github.io`
   - 사용 API: 검색, 2D데이터, 국가중점
 - **법령 개정 확인**: 저장소 Settings → Secrets and variables → Actions에 `LAW_OC`(국가법령정보 OC 값)를 등록하세요.
@@ -51,6 +54,7 @@ js/engine/schedule.js 일정 계산(전진/후진, 주공정)
 js/app.js             화면
 server/server.js      (선택) 로컬 서버 + API 프록시
 js/vworld.js          브라우저에서 브이월드 직접 호출
+js/github.js          프로젝트·법규 DB를 GitHub 저장소와 동기화
 scripts/check-laws.js 법령 시행일 조회 → data/law-status.json (GitHub Actions)
 ```
 

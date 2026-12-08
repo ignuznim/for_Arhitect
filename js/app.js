@@ -32,7 +32,7 @@
     if (!p) {
       const list = AP.Store.projects();
       p = list[0];
-      if (!p) { p = AP.newProject('새 프로젝트'); AP.Store.saveProject(p); }
+      if (!p) { p = AP.newProject('새 프로젝트'); AP.Store.saveProjects([p]); } // 빈 기본 프로젝트는 수정 전까지 GitHub에 올리지 않음
       state.projectId = p.id;
     }
     return p;
@@ -70,7 +70,7 @@
     sel.innerHTML = AP.Store.projects().map((x) => `<option value="${x.id}" ${x.id === p.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('');
     document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === state.tab || (state.tab === 'report' && b.dataset.tab === 'review')));
     const view = $('#view');
-    const fn = { project: viewProject, site: viewSite, review: viewReview, report: viewReport, schedule: viewSchedule, lawdb: viewLawDB }[state.tab];
+    const fn = { project: viewProject, site: viewSite, review: viewReview, report: viewReport, schedule: viewSchedule, lawdb: viewLawDB, settings: viewSettings }[state.tab];
     view.innerHTML = fn(p);
     document.body.classList.toggle('report-mode', state.tab === 'report');
   }
@@ -456,13 +456,46 @@
       <label class="fld"><span>값(JSON)</span><textarea id="vValue" rows="10">${esc(JSON.stringify(AP.Law.versionAt(add.id, '9999-12-31').value, null, 2))}</textarea></label>
       <div class="row gap"><button class="primary" data-act="save-version" data-rule="${add.id}">저장</button><button data-act="cancel-version">취소</button></div>
     </section>` : ''}
+`;
+  }
+
+
+  /* 설정 */
+  function viewSettings() {
+    const st = AP.Store.settings();
+    const caps = state.caps || {};
+    const gh = AP.GH.status;
+    return `
     <section class="card">
-      <h3>연결 설정</h3>
+      <h2>GitHub 저장소에 프로젝트 저장</h2>
+      <p class="muted">프로젝트와 사용자 법규 DB를 GitHub 저장소에 JSON 파일로 저장합니다. 어느 PC에서든 같은 토큰으로 연결하면 같은 프로젝트를 이어서 작업할 수 있습니다.</p>
+      <p class="callout small"><b>주의</b> — 공개(public) 저장소에 저장하면 주소·계획 내용이 누구에게나 보입니다. 프로젝트 데이터는 <b>비공개(private) 저장소</b>를 따로 만들어 저장하는 것을 권장합니다.</p>
+      <div class="grid4">
+        <label class="fld"><span>저장소 (소유자/이름)</span><input id="ghRepo" value="${esc(st.ghRepo || '')}" placeholder="예: ignuznim/arch-projects"></label>
+        <label class="fld"><span>브랜치</span><input id="ghBranch" value="${esc(st.ghBranch || 'main')}"></label>
+        <label class="fld"><span>폴더</span><input id="ghPath" value="${esc(st.ghPath || 'projects')}"></label>
+        <label class="fld"><span>토큰 (Fine-grained PAT)</span><input id="ghToken" type="password" value="${esc(st.ghToken || '')}" placeholder="github_pat_…"></label>
+      </div>
+      <div class="row gap">
+        <button class="primary" data-act="gh-connect">저장 · 연결</button>
+        <button data-act="gh-sync" ${AP.GH.enabled() ? '' : 'disabled'}>지금 동기화</button>
+        <button class="ghost" data-act="gh-off" ${AP.GH.enabled() ? '' : 'disabled'}>연결 해제</button>
+      </div>
+      <p class="small">상태: ${AP.GH.enabled() ? `${{ ok: '✔', sync: '…', error: '✖', off: '' }[gh.state] || ''} ${esc(gh.msg)} ${gh.at ? '(' + esc(gh.at) + ')' : ''}` : '연결 안 됨 — 이 브라우저에만 저장 중'}</p>
+      <details><summary>토큰 만드는 방법</summary><ol class="small">
+        <li>GitHub → 오른쪽 위 프로필 → Settings → Developer settings → Personal access tokens → <b>Fine-grained tokens</b> → Generate new token</li>
+        <li>Repository access: <b>Only select repositories</b> → 프로젝트를 저장할 저장소 선택</li>
+        <li>Permissions → Repository permissions → <b>Contents: Read and write</b></li>
+        <li>생성된 토큰을 위에 붙여 넣기. 토큰은 이 브라우저에만 저장되며 저장소에 올라가지 않습니다.</li>
+      </ol></details>
+    </section>
+    <section class="card">
+      <h2>외부 데이터 연결</h2>
       <p class="muted small">인증키는 이 브라우저에만 저장되고 저장소에는 올라가지 않습니다. 브이월드 키는 등록한 서비스 URL에서만 동작합니다.</p>
       <div class="grid3">
-        <label class="fld"><span>브이월드 인증키</span><input id="vwKey" type="password" value="${esc(settings.vworldKey || '')}" placeholder="발급받은 인증키"></label>
-        <label class="fld"><span>브이월드 등록 서비스 URL</span><input id="vwDomain" value="${esc(settings.vworldDomain || '')}" placeholder="${esc(location.origin)}"></label>
-        <label class="fld"><span>로컬 API 서버(선택)</span><input id="apiBase" value="${esc(settings.apiBase || '')}" placeholder="예: http://localhost:8787"></label>
+        <label class="fld"><span>브이월드 인증키</span><input id="vwKey" type="password" value="${esc(st.vworldKey || '')}" placeholder="발급받은 인증키"></label>
+        <label class="fld"><span>브이월드 등록 서비스 URL</span><input id="vwDomain" value="${esc(st.vworldDomain || '')}" placeholder="${esc(location.origin)}"></label>
+        <label class="fld"><span>로컬 API 서버(선택)</span><input id="apiBase" value="${esc(st.apiBase || '')}" placeholder="예: http://localhost:8787"></label>
       </div>
       <div class="row gap"><button class="primary" data-act="save-settings">저장 · 연결 확인</button></div>
       <p class="small muted">연결 상태: 브이월드 ${caps.vworld === 'direct' ? '✔ 직접 호출' : caps.vworld === 'server' ? '✔ 로컬 서버' : '✖ 미설정(수동 모드)'} · 법령 개정 현황 ${caps.law === 'file' ? '✔ 자동 조회 파일' : caps.law === 'server' ? '✔ 로컬 서버' : '✖ 없음'}</p>
@@ -577,6 +610,21 @@
         AP.Store.saveSettings(s);
         await refreshCaps(); toast(state.caps.vworld ? '저장했습니다. 대지 탭에서 주소 조회를 해보세요.' : '저장했습니다(브이월드 미설정).'); render(); break;
       }
+      case 'gh-connect': {
+        const s = AP.Store.settings();
+        s.ghRepo = $('#ghRepo').value.trim().replace(/^https?:\/\/github\.com\//, '').replace(/\.git$|\/$/g, '');
+        s.ghBranch = $('#ghBranch').value.trim() || 'main'; s.ghPath = $('#ghPath').value.trim() || 'projects'; s.ghToken = $('#ghToken').value.trim();
+        AP.Store.saveSettings(s);
+        if (!AP.GH.enabled()) { toast('저장소(소유자/이름)와 토큰을 입력하세요.'); return render(); }
+        try {
+          const info = await AP.GH.test();
+          await AP.GH.pull(); state.projectId = null;
+          toast(info.private ? 'GitHub(비공개 저장소)에 연결했습니다.' : 'GitHub에 연결했습니다 — 공개 저장소이니 주의하세요.');
+        } catch (err) { AP.GH.setStatus('error', err.message); toast('연결 실패: ' + err.message); }
+        render(); break;
+      }
+      case 'gh-sync': try { await AP.GH.pull(); state.projectId = null; toast('동기화했습니다.'); } catch (err) { toast('동기화 실패: ' + err.message); } render(); break;
+      case 'gh-off': { const s = AP.Store.settings(); s.ghToken = ''; AP.Store.saveSettings(s); AP.GH.setStatus('off'); toast('연결을 해제했습니다. 데이터는 이 브라우저에 남아 있습니다.'); render(); break; }
     }
   }
 
@@ -641,8 +689,22 @@
 
   document.addEventListener('change', onChange);
   document.addEventListener('click', onClick);
-  render();
-  refreshCaps().then(render);
+  AP.GH.onStatus = (st) => {
+    const el = $('#syncState');
+    if (!el) return;
+    el.className = 'sync ' + st.state;
+    el.textContent = st.state === 'off' ? '' : st.state === 'ok' ? `GitHub 저장됨 ${st.at}` : st.state === 'sync' ? `GitHub ${st.msg}…` : 'GitHub 오류';
+    el.title = st.msg || '';
+  };
+  (async () => {
+    if (AP.GH.enabled()) {
+      $('#view').innerHTML = '<section class="card"><p>GitHub에서 프로젝트를 불러오는 중…</p></section>';
+      try { await AP.GH.pull(); } catch (err) { toast('GitHub 불러오기 실패 — 이 브라우저의 사본으로 엽니다. (' + err.message + ')'); }
+    }
+    render();
+    await refreshCaps();
+    render();
+  })();
 
   AP._state = state; AP._render = render; // 디버그용
 })();

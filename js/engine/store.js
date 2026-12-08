@@ -16,6 +16,7 @@ AP.Store = {
 
   projects() { return this._get('ap.projects', []); },
   saveProjects(list) { this._set('ap.projects', list); },
+  _sync(fn) { if (AP.GH && AP.GH.enabled()) fn(AP.GH); },
   getProject(id) { return this.projects().find((p) => p.id === id) || null; },
   saveProject(p) {
     p.updatedAt = new Date().toISOString();
@@ -23,16 +24,21 @@ AP.Store = {
     const i = list.findIndex((x) => x.id === p.id);
     if (i >= 0) list[i] = p; else list.unshift(p);
     this.saveProjects(list);
+    this._sync((gh) => gh.pushProject(p));
   },
-  deleteProject(id) { this.saveProjects(this.projects().filter((p) => p.id !== id)); },
+  deleteProject(id) {
+    const p = this.getProject(id);
+    this.saveProjects(this.projects().filter((x) => x.id !== id));
+    this._sync((gh) => gh.removeProject(id, p && p.name));
+  },
 
   /* { ruleId: [ {key, from, label, value, note, user:true} ] } */
   userVersions() { return this._get('ap.userVersions', {}); },
-  saveUserVersions(v) { this._set('ap.userVersions', v); },
+  saveUserVersions(v, fromRemote) { this._set('ap.userVersions', v); if (!fromRemote) this._sync((gh) => gh.pushLawDB()); },
 
   /* { ruleId: 'YYYY-MM-DD' } 사용자가 원문 확인을 마친 날짜 */
   checked() { return this._get('ap.checked', {}); },
-  saveChecked(v) { this._set('ap.checked', v); },
+  saveChecked(v, fromRemote) { this._set('ap.checked', v); if (!fromRemote) this._sync((gh) => gh.pushLawDB()); },
 
   settings() { return Object.assign({ apiBase: '' }, this._get('ap.settings', {})); },
   saveSettings(s) { this._set('ap.settings', s); },

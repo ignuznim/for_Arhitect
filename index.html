@@ -10,6 +10,7 @@
 <header class="topbar">
   <div class="brand">ARCH<span>·</span>REVIEW <small>법규검토 · 인허가 일정</small></div>
   <div class="project-switch">
+    <span id="syncState" class="sync"></span>
     <select id="projectSelect" aria-label="프로젝트 선택"></select>
     <button id="btnNewProject" class="ghost">＋ 새 프로젝트</button>
   </div>
@@ -21,6 +22,7 @@
   <button data-tab="review">2. 법규 검토</button>
   <button data-tab="schedule">3. 일정표</button>
   <button data-tab="lawdb">법규 DB</button>
+  <button data-tab="settings">설정</button>
 </nav>
 
 <main id="view"></main>
@@ -31,6 +33,7 @@
 <script src="js/data/rules.js"></script>
 <script src="js/data/processes.js"></script>
 <script src="js/engine/store.js"></script>
+<script src="js/github.js"></script>
 <script src="js/engine/law.js"></script>
 <script src="js/engine/review.js"></script>
 <script src="js/engine/schedule.js"></script>

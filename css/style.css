@@ -18,7 +18,10 @@ h4 { font-size: 13px; margin: 0 0 8px; }
 .brand { font-weight: 800; letter-spacing: .06em; }
 .brand span { color: #7da2ff; }
 .brand small { font-weight: 400; letter-spacing: 0; opacity: .7; margin-left: 10px; }
-.project-switch { display: flex; gap: 8px; }
+.project-switch { display: flex; gap: 8px; align-items: center; }
+.sync { font-size: 12px; opacity: .85; }
+.sync.error { color: #ff9b9b; cursor: help; }
+.sync.sync { color: #ffd27d; }
 .project-switch select { min-width: 220px; }
 .topbar .ghost { color: #fff; border-color: #ffffff40; }
 
