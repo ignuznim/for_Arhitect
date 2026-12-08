@@ -81,7 +81,7 @@
     sel.innerHTML = AP.Store.projects().map((x) => `<option value="${x.id}" ${x.id === p.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('');
     document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === state.tab || (state.tab === 'report' && b.dataset.tab === 'review')));
     const view = $('#view');
-    const fn = { project: viewProject, site: viewSite, review: viewReview, report: viewReport, schedule: viewSchedule, lawdb: viewLawDB, settings: viewSettings }[state.tab];
+    const fn = { project: viewProject, site: viewSite, review: viewReview, report: viewReport, schedule: viewSchedule, checklist: viewChecklist, lawdb: viewLawDB, settings: viewSettings }[state.tab];
     view.innerHTML = fn(p);
     document.body.classList.toggle('report-mode', state.tab === 'report');
   }
@@ -459,6 +459,53 @@
     </div>`;
   }
 
+
+  /* 4. 건축허가 체크리스트 */
+  function viewChecklist(p) {
+    const r = AP.Review.run(p);
+    const sched = AP.Schedule.build(p, r);
+    const ck = AP.Checklist.build(p, r, sched);
+    const sm = ck.summary;
+    const f = state.ckFilter || 'all';
+    const show = (i) => (i.judge ? (f === 'open' ? i.status !== 'done' && i.status !== 'skip' : f === 'required' ? i.judge === 'required' : true) : state.ckShowNA);
+    const pct = sm.total ? Math.round(sm.done / sm.total * 100) : 0;
+    const judgeBadge = (j) => (j === 'required' ? badge('required') : j === 'check' ? badge('check') : j === 'custom' ? badge('custom') : badge('na'));
+    return `
+    <section class="card">
+      <h2>건축허가 체크리스트</h2>
+      <p class="muted small">법규 검토 결과(규모·용도·지역지구·필요 심의)에 따라 항목을 자동으로 골랐습니다. 기한은 일정표와 연계되며(회색), 직접 입력하면 그 날짜를 씁니다. ⚠ 표시는 기준이 개략값이니 원문을 확인하세요.</p>
+      <div class="ck-summary">
+        <div class="stat"><span>진행률</span><b>${pct}%</b> <small>${sm.done}/${sm.total} 완료</small></div>
+        <div class="stat"><span>필수 항목</span><b>${sm.requiredDone}/${sm.required}</b></div>
+        <div class="stat"><span>진행중</span><b>${sm.doing}</b></div>
+        <div class="stat ${sm.overdue ? 'bad' : ''}"><span>기한 경과</span><b>${sm.overdue}</b></div>
+        <div class="grow"></div>
+        <div class="seg">${[['all', '전체'], ['open', '미완료'], ['required', '필요 항목']].map(([k, n]) => `<button class="${f === k ? 'on' : ''}" data-act="ck-filter" data-f="${k}">${n}</button>`).join('')}</div>
+        <label class="chk small"><input type="checkbox" data-act-chk="ck-na" ${state.ckShowNA ? 'checked' : ''}> 해당 없음 항목 보기</label>
+        <button data-act="ck-csv">CSV</button><button data-act="print">인쇄</button>
+      </div>
+      <div class="bar-track"><i style="width:${pct}%"></i></div>
+    </section>
+    ${AP.CHECK_CATS.map((cat) => {
+      const list = ck.items.filter((i) => i.cat === cat.id && show(i));
+      const all = ck.items.filter((i) => i.cat === cat.id && i.judge && i.status !== 'skip');
+      return `<section class="card ck-cat">
+        <h3>${esc(cat.name)} <span class="muted small">${all.filter((i) => i.status === 'done').length}/${all.length}</span></h3>
+        ${list.length ? `<div class="ck-list">${list.map((i) => `
+          <div class="ck-row s-${i.status} ${i.judge ? '' : 'na'}">
+            <select data-ck="${esc(i.id)}" data-k="status">${AP.CHECK_STATUS.map((s) => `<option value="${s.id}" ${i.status === s.id ? 'selected' : ''}>${s.name}</option>`).join('')}</select>
+            <div class="ck-title"><b>${esc(i.title)}</b>${i.verify ? ' <span class="warn-dot" title="개략 기준 — 원문 확인">⚠</span>' : ''} ${judgeBadge(i.judge)}
+              <div class="small muted">${esc(i.basis || '')}${i.detail ? ' · ' + esc(i.detail) : ''}</div></div>
+            <input data-ck="${esc(i.id)}" data-k="owner" value="${esc(i.owner)}" placeholder="담당">
+            <input data-ck="${esc(i.id)}" data-k="due" type="date" value="${esc(i.due || i.autoDue)}" class="${i.due ? 'user' : 'auto'}" title="${i.autoDue ? '일정 연계: ' + i.autoDue : ''}">
+            <input data-ck="${esc(i.id)}" data-k="memo" value="${esc(i.memo)}" placeholder="메모">
+            ${i.custom ? `<button class="x" data-act="ck-del" data-id="${esc(i.id)}" title="삭제">×</button>` : '<span></span>'}
+          </div>`).join('')}</div>` : '<p class="muted small">표시할 항목이 없습니다.</p>'}
+        <div class="row gap ck-add no-print"><input placeholder="항목 직접 추가" data-ck-new="${cat.id}" class="grow"><button data-act="ck-add" data-cat="${cat.id}">추가</button></div>
+      </section>`;
+    }).join('')}`;
+  }
+
   /* 법규 DB */
   function viewLawDB(p) {
     const checked = AP.Store.checked();
@@ -561,6 +608,14 @@
       if (t.dataset.bind === 'site.region') p.site.sigungu = '';
       save(p); return render();
     }
+    if (t.dataset.ck) {
+      const st = AP.Checklist.state(p);
+      const it = (st.items[t.dataset.ck] = st.items[t.dataset.ck] || {});
+      it[t.dataset.k] = t.value;
+      if (t.dataset.k === 'due' && t.classList.contains('auto') && t.title.endsWith(t.value)) it.due = '';
+      save(p); return render();
+    }
+    if (t.dataset.actChk === 'ck-na') { state.ckShowNA = t.checked; return render(); }
     if (t.dataset.flag) {
       const f = t.dataset.flag;
       p.site.flags = t.checked ? [...new Set([...p.site.flags, f])] : p.site.flags.filter((x) => x !== f);
@@ -618,6 +673,15 @@
       case 'to-latest': p.law.mode = 'latest'; p.law.pins = {}; save(p); toast('모든 조항을 최신 법규로 갱신했습니다.'); render(); break;
       case 'lookup': await lookupAddress(p); break;
       case 'pick-addr': await pickAddress(p, state.addrResults[+b.dataset.i]); break;
+      case 'ck-filter': state.ckFilter = b.dataset.f; render(); break;
+      case 'ck-csv': { const r = AP.Review.run(p); download(`${p.name}_허가체크리스트.csv`, AP.Checklist.toCSV(AP.Checklist.build(p, r, AP.Schedule.build(p, r))), 'text/csv'); break; }
+      case 'ck-add': {
+        const el = document.querySelector(`[data-ck-new="${b.dataset.cat}"]`);
+        if (!el.value.trim()) return toast('항목 이름을 입력하세요.');
+        AP.Checklist.state(p).custom.push({ id: 'cu_' + AP.uid(), cat: b.dataset.cat, title: el.value.trim() });
+        save(p); render(); break;
+      }
+      case 'ck-del': { const st = AP.Checklist.state(p); st.custom = st.custom.filter((x) => x.id !== b.dataset.id); delete st.items[b.dataset.id]; save(p); render(); break; }
       case 'reset-field': setPath(p, b.dataset.path, ''); save(p); render(); break;
       case 'add-use': p.plan.uses.push({ use: '', area: '' }); save(p); render(); break;
       case 'del-use': p.plan.uses.splice(+b.dataset.i, 1); save(p); render(); break;
