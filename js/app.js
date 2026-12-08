@@ -1,0 +1,640 @@
+/* UI */
+(function () {
+  const $ = (sel, el = document) => el.querySelector(sel);
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const fmt = (n, d = 2) => (n == null || n === '' || !isFinite(n) ? '-' : Number(n).toLocaleString('ko-KR', { maximumFractionDigits: d }));
+  const lawLink = (rule) => `https://www.law.go.kr/${rule.ordinance ? '자치법규' : '법령'}/${encodeURIComponent(rule.law.split(' / ')[0].replace(/\s/g, ''))}`;
+
+  const state = { tab: 'project', projectId: null, addrResults: [], lawCheck: {}, server: null, addVersionFor: null, msg: '' };
+
+  /* 지역지구별 관련 법령 */
+  const FLAG_LAWS = {
+    dupa: ['국토의 계획 및 이용에 관한 법률 제49조~제54조(지구단위계획)'],
+    altitude: ['국토의 계획 및 이용에 관한 법률 제37조(용도지구)', '해당 도시관리계획 결정'],
+    landscape: ['국토의 계획 및 이용에 관한 법률 제37조', '경관법', '시·도 경관조례'],
+    fireproof: ['건축법 제51조(방화지구 안의 건축물)'],
+    heritage: ['국가유산기본법', '문화유산의 보존 및 활용에 관한 법률(현상변경 허가)'],
+    military: ['군사기지 및 군사시설 보호법'],
+    edu: ['교육환경 보호에 관한 법률'],
+    gb: ['개발제한구역의 지정 및 관리에 관한 특별조치법'],
+    redevelop: ['도시 및 주거환경정비법', '도시재정비 촉진을 위한 특별법'],
+    road: ['국토의 계획 및 이용에 관한 법률(도시·군계획시설)', '도로법'],
+    forest: ['산지관리법(산지전용허가)'],
+    farm: ['농지법(농지전용허가)'],
+    river: ['하천법', '소하천정비법'],
+    livestock: ['가축분뇨의 관리 및 이용에 관한 법률'],
+    aviation: ['공항시설법(장애물 제한표면)'],
+  };
+
+  /* ── 프로젝트 ─────────────────────────────── */
+  function current() {
+    let p = state.projectId && AP.Store.getProject(state.projectId);
+    if (!p) {
+      const list = AP.Store.projects();
+      p = list[0];
+      if (!p) { p = AP.newProject('새 프로젝트'); AP.Store.saveProject(p); }
+      state.projectId = p.id;
+    }
+    return p;
+  }
+  function save(p) { AP.Store.saveProject(p); }
+  function setPath(obj, path, value) {
+    const ks = path.split('.');
+    let o = obj;
+    for (let i = 0; i < ks.length - 1; i++) o = o[ks[i]] = o[ks[i]] ?? {};
+    o[ks[ks.length - 1]] = value;
+  }
+  function getPath(obj, path) { return path.split('.').reduce((o, k) => (o == null ? o : o[k]), obj); }
+
+  function toast(msg) {
+    const t = $('#toast'); t.textContent = msg; t.hidden = false;
+    clearTimeout(toast._t); toast._t = setTimeout(() => (t.hidden = true), 2600);
+  }
+
+  /* ── 공통 위젯 ────────────────────────────── */
+  const input = (p, path, opt = {}) => {
+    const v = getPath(p, path) ?? '';
+    return `<label class="fld ${opt.cls || ''}"><span>${esc(opt.label)}</span>
+      <input data-bind="${path}" type="${opt.type || 'text'}" value="${esc(v)}" placeholder="${esc(opt.ph || '')}" ${opt.step ? `step="${opt.step}"` : ''}>
+      ${opt.unit ? `<em>${esc(opt.unit)}</em>` : ''}</label>`;
+  };
+  const badge = (status) => ({
+    required: '<b class="badge req">필요</b>', check: '<b class="badge chk">검토 필요</b>', na: '<b class="badge na">해당 없음</b>', custom: '<b class="badge cus">추가</b>',
+    O: '<b class="badge ok">허용</b>', C: '<b class="badge chk">조례·조건부</b>', X: '<b class="badge req">불허</b>', '?': '<b class="badge na">?</b>',
+  }[status] || '');
+
+  /* ── 렌더 ─────────────────────────────────── */
+  function render() {
+    const p = current();
+    const sel = $('#projectSelect');
+    sel.innerHTML = AP.Store.projects().map((x) => `<option value="${x.id}" ${x.id === p.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('');
+    document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === state.tab || (state.tab === 'report' && b.dataset.tab === 'review')));
+    const view = $('#view');
+    const fn = { project: viewProject, site: viewSite, review: viewReview, report: viewReport, schedule: viewSchedule, lawdb: viewLawDB }[state.tab];
+    view.innerHTML = fn(p);
+    document.body.classList.toggle('report-mode', state.tab === 'report');
+  }
+
+  /* 0. 프로젝트 · 법규 기준 */
+  function viewProject(p) {
+    const rules = AP.Law.applicableRules(p);
+    const base = AP.Law.baseDate(p);
+    return `
+    <section class="card">
+      <h2>프로젝트</h2>
+      <div class="grid3">
+        ${input(p, 'name', { label: '프로젝트명' })}
+        <label class="fld"><span>생성</span><input disabled value="${esc(p.createdAt.slice(0, 10))}"></label>
+        <label class="fld"><span>수정</span><input disabled value="${esc((p.updatedAt || '').slice(0, 16).replace('T', ' '))}"></label>
+      </div>
+      <div class="row gap">
+        <button data-act="export">프로젝트 내보내기(JSON)</button>
+        <label class="btn">가져오기<input type="file" accept=".json" data-act="import" hidden></label>
+        <button data-act="duplicate">복제</button>
+        <button class="danger" data-act="delete">삭제</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>법규 적용 기준</h2>
+      <p class="muted">법규는 시행일별 버전으로 관리됩니다. 프로젝트 진행 상황에 따라 최신 법규를 적용하거나, 특정 시점(예: 건축허가 신청일)의 종전 규정을 유지할 수 있습니다.</p>
+      <div class="radio-cards">
+        <label class="rc ${p.law.mode === 'latest' ? 'on' : ''}"><input type="radio" name="lawmode" value="latest" data-bind="law.mode" ${p.law.mode === 'latest' ? 'checked' : ''}>
+          <b>최신 법규 적용</b><span>오늘(${AP.today()}) 시행 중인 규정으로 검토합니다. 계획 초기 단계에 권장.</span></label>
+        <label class="rc ${p.law.mode === 'fixed' ? 'on' : ''}"><input type="radio" name="lawmode" value="fixed" data-bind="law.mode" ${p.law.mode === 'fixed' ? 'checked' : ''}>
+          <b>기준일 고정(종전 규정)</b><span>지정한 날짜에 시행 중이던 규정으로 검토합니다. 허가 신청 후 개정된 경우 등 경과규정 적용 시.</span></label>
+      </div>
+      ${p.law.mode === 'fixed' ? `<div class="grid3">
+        ${input(p, 'law.baseDate', { label: '기준일', type: 'date' })}
+        <label class="fld"><span>기준일 사유</span><select data-bind="law.baseReason">
+          ${['', '건축허가 신청일', '건축심의 신청일', '사전결정 신청일', '지구단위계획 결정고시일', '설계 계약일', '기타'].map((x) => `<option ${p.law.baseReason === x ? 'selected' : ''}>${x}</option>`).join('')}
+        </select></label>
+      </div>` : ''}
+      <p class="callout">현재 적용 기준일: <b>${base}</b> ${p.law.mode === 'fixed' ? `(${esc(p.law.baseReason || '기준일 고정')})` : '(최신)'}</p>
+
+      <h3>조항별 적용 버전</h3>
+      <p class="muted">개별 조항만 다른 버전으로 고정할 수 있습니다(경과규정·특례 등). '자동'은 위 기준일에 따릅니다.</p>
+      <table class="tbl">
+        <thead><tr><th>구분</th><th>조항</th><th>근거</th><th>적용 버전</th><th>상태</th></tr></thead>
+        <tbody>${rules.map((r) => {
+          const res = AP.Law.resolve(p, r.id);
+          const vs = AP.Law.versionsOf(r.id);
+          const st = res.isCurrent ? '<b class="badge ok">현행</b>' : '<b class="badge chk">종전 규정</b>';
+          const up = res.upcoming.length ? ` <b class="badge cus">시행예정 ${esc(res.upcoming[0].from)}</b>` : '';
+          return `<tr><td>${esc(r.category)}</td><td>${esc(r.title)}${r.verify ? ' <span class="warn-dot" title="개략값 — 원문 확인 권장">⚠</span>' : ''}</td>
+            <td class="small">${esc(r.law)} ${esc(r.article)}</td>
+            <td><select data-pin="${r.id}"><option value="">자동 (${esc(res.pinned ? '' : res.version.label)})</option>
+              ${vs.map((v) => `<option value="${esc(v.key)}" ${p.law.pins[r.id] === v.key ? 'selected' : ''}>${esc(v.label)}${v.from ? ' · ' + v.from : ''}${v.user ? ' (사용자)' : ''}</option>`).join('')}</select></td>
+            <td>${st}${res.pinned ? ' <b class="badge cus">고정</b>' : ''}${up}</td></tr>`;
+        }).join('')}</tbody>
+      </table>
+      <div class="row gap"><button data-act="to-latest">모든 조항 최신 법규로 갱신</button></div>
+    </section>`;
+  }
+
+  /* 1. 대지 · 관련 법규 */
+  function viewSite(p) {
+    const s = p.site;
+    const srv = state.server;
+    const zone = AP.zoneByCode(s.zone);
+    const rules = AP.Law.applicableRules(p);
+    return `
+    <section class="card">
+      <h2>대지 위치</h2>
+      <div class="row gap align-end">
+        ${input(p, 'site.address', { label: '주소(도로명 또는 지번)', cls: 'grow', ph: '예: 서울특별시 마포구 월드컵북로 396' })}
+        <button class="primary" data-act="lookup">주소 조회</button>
+        <a class="btn" href="https://www.eum.go.kr/web/am/amMain.jsp" target="_blank" rel="noopener">토지이음 열기 ↗</a>
+      </div>
+      <p class="muted small">${srv && srv.vworld ? '브이월드 API 연결됨 — 주소 조회 시 용도지역·지역지구·대지면적을 자동 입력합니다.'
+        : '자동 조회를 쓰려면 로컬 서버(server/server.js)와 브이월드 인증키가 필요합니다. 지금은 아래 항목을 직접 입력하는 <b>수동 모드</b>입니다.'}
+        ${state.msg ? `<br><b>${esc(state.msg)}</b>` : ''}</p>
+      ${state.addrResults.length ? `<ul class="addr-list">${state.addrResults.map((a, i) => `<li><button data-act="pick-addr" data-i="${i}">${esc(a.title)}</button> <span class="small muted">${esc(a.parcel || '')}</span></li>`).join('')}</ul>` : ''}
+      ${s.landUseRaw && s.landUseRaw.length ? `<details open><summary>토지이용계획 조회 결과 (${esc(s.lookupAt)} · PNU ${esc(s.pnu)})</summary>
+        <ul class="chips">${s.landUseRaw.map((u) => `<li>${esc(u.name)}${u.conflict ? ` <em>(${esc(u.conflict)})</em>` : ''}</li>`).join('')}</ul></details>` : ''}
+    </section>
+
+    <section class="card">
+      <h2>대지 현황</h2>
+      <div class="grid4">
+        <label class="fld"><span>광역 지자체</span><select data-bind="site.region"><option value="">선택</option>
+          ${AP.REGIONS.map((r) => `<option value="${r.id}" ${s.region === r.id ? 'selected' : ''}>${r.name}</option>`).join('')}</select></label>
+        <label class="fld"><span>용도지역</span><select data-bind="site.zone"><option value="">선택</option>
+          ${AP.ZONES.map((z) => `<option value="${z.code}" ${s.zone === z.code ? 'selected' : ''}>${z.name}</option>`).join('')}</select></label>
+        ${input(p, 'site.siteArea', { label: '대지면적', unit: '㎡', type: 'number' })}
+        ${input(p, 'site.landCategory', { label: '지목', ph: '대, 전, 답, 임야…' })}
+        ${input(p, 'site.roadWidth', { label: '접도 도로 너비', unit: 'm', type: 'number' })}
+        ${input(p, 'site.frontage', { label: '도로 접함 길이', unit: 'm', type: 'number' })}
+        ${input(p, 'site.heightLimit', { label: '높이 제한(고도지구 등)', unit: 'm', type: 'number' })}
+      </div>
+      <h3>지역 · 지구 · 구역</h3>
+      <div class="flags">${AP.FLAGS.map((f) => `<label class="chk"><input type="checkbox" data-flag="${f.id}" ${s.flags.includes(f.id) ? 'checked' : ''}> ${esc(f.name)}</label>`).join('')}</div>
+      ${s.flags.includes('dupa') ? `<div class="subcard"><h4>지구단위계획</h4><div class="grid4">
+        ${input(p, 'site.dupaBcr', { label: '건폐율(결정)', unit: '%', type: 'number' })}
+        ${input(p, 'site.dupaFar', { label: '적용 용적률(기준/허용)', unit: '%', type: 'number' })}
+        <label class="chk"><input type="checkbox" data-bind="site.dupaChange" ${s.dupaChange ? 'checked' : ''}> 지구단위계획 변경 필요</label></div></div>` : ''}
+      <div class="subcard"><h4>조례 건폐율·용적률 직접 입력 <span class="muted small">(비워두면 ${s.region === 'seoul' ? '서울시 조례 DB값' : '법령 상한'} 적용)</span></h4><div class="grid4">
+        ${input(p, 'site.ordBcr', { label: '조례 건폐율', unit: '%', type: 'number' })}
+        ${input(p, 'site.ordFar', { label: '조례 용적률', unit: '%', type: 'number' })}</div></div>
+    </section>
+
+    <section class="card">
+      <h2>관련 법규 정리</h2>
+      <p class="muted">적용 기준일 <b>${AP.Law.baseDate(p)}</b> ${p.law.mode === 'fixed' ? '(기준일 고정)' : '(최신)'} · ${zone ? esc(zone.name) : '용도지역 미선택'} · ${esc((AP.regionById(s.region) || {}).name || '지자체 미선택')}</p>
+      <table class="tbl">
+        <thead><tr><th>분야</th><th>법령 · 조항</th><th>내용</th><th>적용 버전</th></tr></thead>
+        <tbody>${rules.map((r) => {
+          const res = AP.Law.resolve(p, r.id);
+          return `<tr><td>${esc(r.category)}</td><td><a href="${lawLink(r)}" target="_blank" rel="noopener">${esc(r.law)}</a><br><span class="small muted">${esc(r.article)}</span></td>
+            <td>${esc(r.title)}<br><span class="small muted">${esc(res.version.note || '')}</span></td>
+            <td class="small">${esc(res.version.label)}${res.version.from ? ' (' + res.version.from + ')' : ''}${res.isCurrent ? '' : ' <b class="badge chk">종전</b>'}</td></tr>`;
+        }).join('')}
+        ${s.flags.map((f) => `<tr><td>지역·지구</td><td>${(FLAG_LAWS[f] || []).map(esc).join('<br>')}</td><td>${esc(AP.flagById(f).name)}<br><span class="small muted">${esc(AP.flagById(f).note)}</span></td><td class="small">원문 확인</td></tr>`).join('')}
+        </tbody>
+      </table>
+    </section>`;
+  }
+
+  /* 2. 법규 검토 */
+  function viewReview(p) {
+    const r = AP.Review.run(p);
+    const pl = p.plan;
+    const hasHousing = (pl.uses || []).some((u) => u.use === 'apt' || u.use === 'mh');
+    return `
+    <section class="card">
+      <h2>계획안 <span class="muted small">비워둔 항목은 허용 최대 규모로 추정합니다</span></h2>
+      <table class="tbl uses">
+        <thead><tr><th>용도</th><th>바닥면적(㎡)</th><th>가능 여부</th><th></th></tr></thead>
+        <tbody>${(pl.uses || []).map((u, i) => `<tr>
+          <td><select data-use-i="${i}" data-k="use"><option value="">선택</option>${AP.USES.map((x) => `<option value="${x.code}" ${u.use === x.code ? 'selected' : ''}>${x.name}</option>`).join('')}</select></td>
+          <td><input type="number" data-use-i="${i}" data-k="area" value="${esc(u.area)}"></td>
+          <td>${u.use && r.zone ? badge(AP.useStatus(r.zone.code, u.use)) : ''}</td>
+          <td><button class="ghost" data-act="del-use" data-i="${i}">삭제</button></td></tr>`).join('')}
+        </tbody>
+      </table>
+      <button data-act="add-use">＋ 용도 추가</button>
+      <div class="grid4 mt">
+        ${input(p, 'plan.floorsAbove', { label: '지상 층수', unit: '층', type: 'number' })}
+        ${input(p, 'plan.floorsBelow', { label: '지하 층수', unit: '층', type: 'number' })}
+        ${input(p, 'plan.height', { label: '건축물 높이', unit: 'm', type: 'number' })}
+        ${input(p, 'plan.depth', { label: '최대 굴착깊이', unit: 'm', type: 'number' })}
+        ${input(p, 'plan.gfaAbove', { label: '용적률 산정 연면적', unit: '㎡', type: 'number' })}
+        ${input(p, 'plan.gfaTotal', { label: '연면적 합계', unit: '㎡', type: 'number' })}
+        ${hasHousing ? input(p, 'plan.units', { label: '세대수', unit: '세대', type: 'number' }) + input(p, 'plan.exclusiveTotal', { label: '전용면적 합계', unit: '㎡', type: 'number' }) + input(p, 'plan.smallUnits', { label: '전용 60㎡ 이하 세대', unit: '세대', type: 'number' }) : ''}
+      </div>
+      <div class="row gap">
+        <label class="chk"><input type="checkbox" data-bind="plan.special" ${pl.special ? 'checked' : ''}> 특수구조 건축물(장스팬·캔틸레버 등)</label>
+        <label class="chk"><input type="checkbox" data-bind="plan.landChange" ${pl.landChange ? 'checked' : ''}> 토지형질변경 수반</label>
+      </div>
+    </section>
+    <div class="row gap"><button class="primary" data-act="report">보고서 보기 · 인쇄</button><button data-tab-go="schedule">일정표로 →</button></div>
+    ${reviewBody(p, r)}`;
+  }
+
+  function reviewBody(p, r) {
+    const d = r.density, sc = r.scale;
+    const est = (v, e) => `${fmt(v)}${e ? ' <span class="est">추정</span>' : ''}`;
+    return `
+    ${r.warnings.length ? `<section class="card warn"><h3>확인 필요 사항</h3><ul>${r.warnings.map((w) => `<li>${esc(w)}</li>`).join('')}</ul></section>` : ''}
+    <section class="card">
+      <h3>1. 대지 개요</h3>
+      <table class="kv">
+        <tr><th>주소</th><td>${esc(p.site.address || '-')}${p.site.jibun ? ` <span class="small muted">(${esc(p.site.jibun)})</span>` : ''}</td></tr>
+        <tr><th>용도지역</th><td>${esc(r.zone ? r.zone.name : '-')}</td></tr>
+        <tr><th>지역·지구·구역</th><td>${r.flagNotes.length ? r.flagNotes.map((f) => esc(f.name)).join(', ') : '-'}</td></tr>
+        <tr><th>대지면적</th><td>${fmt(r.siteArea)} ㎡ ${p.site.landCategory ? `· 지목 ${esc(p.site.landCategory)}` : ''}</td></tr>
+        <tr><th>법규 적용 기준일</th><td>${esc(r.baseDate)} ${p.law.mode === 'fixed' ? `(기준일 고정${p.law.baseReason ? ': ' + esc(p.law.baseReason) : ''})` : '(최신 법규)'}</td></tr>
+      </table>
+    </section>
+    <section class="card">
+      <h3>2. 건폐율 · 용적률</h3>
+      <table class="tbl">
+        <thead><tr><th></th><th>건폐율</th><th>용적률</th></tr></thead>
+        <tbody>
+          <tr><td>국토계획법 시행령 상한</td><td>${fmt(d.lawBcr)}%</td><td>${fmt(d.lawFarMin)}~${fmt(d.lawFarMax)}%</td></tr>
+          <tr><td>조례 (${esc(d.ordSource || '미입력')})</td><td>${d.ordBcr != null ? fmt(d.ordBcr) + '%' : '-'}</td><td>${d.ordFar != null ? fmt(d.ordFar) + '%' : '-'}</td></tr>
+          <tr class="hl"><td><b>적용</b> <span class="small muted">${esc(d.basis || '')}</span></td><td><b>${fmt(d.bcr)}%</b></td><td><b>${fmt(d.far)}%</b></td></tr>
+          <tr><td>최대 규모</td><td>건축면적 ${fmt(d.maxBuildingArea)} ㎡</td><td>지상 연면적 ${fmt(d.maxGfaAbove)} ㎡</td></tr>
+        </tbody>
+      </table>
+      <p class="small muted">완화 규정(공개공지, 기부채납, 지구단위계획 인센티브 등)은 반영되지 않았습니다.</p>
+    </section>
+    <section class="card">
+      <h3>3. 검토 규모</h3>
+      <table class="kv">
+        <tr><th>지상 / 지하 층수</th><td>${est(sc.floorsAbove, sc.floorsAboveEstimated)} 층 / ${fmt(sc.floorsBelow)} 층</td></tr>
+        <tr><th>높이</th><td>${est(sc.height, sc.heightEstimated)} m</td></tr>
+        <tr><th>용적률 산정 연면적</th><td>${est(sc.gfaAbove, sc.gfaAboveEstimated)} ㎡</td></tr>
+        <tr><th>연면적 합계</th><td>${est(sc.gfaTotal, sc.gfaTotalEstimated)} ㎡</td></tr>
+        <tr><th>굴착깊이</th><td>${est(sc.depth, sc.depthEstimated)} m</td></tr>
+        <tr><th>건축물 분류</th><td>${[r.cls.multiuse && '다중이용 건축물', r.cls.semi && '준다중이용 건축물', r.cls.special && '특수구조 건축물', r.cls.structEngineer && '구조기술사 협력 대상', r.cls.energy && '에너지절약계획서 제출 대상', r.cls.metroPermit && '특별시장·광역시장 허가 대상'].filter(Boolean).join(' · ') || '일반 건축물'}</td></tr>
+      </table>
+    </section>
+    <section class="card">
+      <h3>4. 건축 가능 용도 <span class="muted small">(${esc(r.zone ? r.zone.name : '')} · 개략)</span></h3>
+      <div class="use-grid">${r.uses.map((u) => `<div class="use u-${u.status}">${esc(u.name)}${badge(u.status)}</div>`).join('')}</div>
+      <p class="small muted">국토계획법 시행령 별표2~22를 대분류로 요약한 것입니다. 세부 용도(단란주점·안마시술소·관람장 등)와 규모 조건, 조례 허용 여부를 반드시 확인하세요.</p>
+    </section>
+    <section class="card">
+      <h3>5. 높이 · 일조</h3>
+      ${r.height.applies ? `<p>정북방향 일조 기준(${esc(AP.Law.resolve(p, 'sunlight').version.label)}): 높이 ${r.height.sunlight.h}m 이하 ${r.height.sunlight.near}m 이상 이격 / ${r.height.sunlight.h}m 초과 부분 높이의 1/2 이상 이격</p>
+        <div class="sun">${r.height.steps.map((x) => `<div><b>${x.h}m</b><span>${x.d}m</span></div>`).join('')}</div>
+        ${r.height.planSetback != null ? `<p>검토 높이 ${fmt(r.scale.height)}m → 정북 인접대지경계선에서 최소 <b>${fmt(r.height.planSetback)}m</b> 이격</p>` : ''}`
+        : '<p>전용·일반주거지역이 아니어서 정북방향 일조 높이 제한은 적용되지 않습니다(채광 등 공동주택 인동간격 별도).</p>'}
+      ${r.height.limit != null ? `<p>높이 제한(고도지구 등): <b>${fmt(r.height.limit)}m</b>${r.scale.height > r.height.limit ? ' <b class="badge req">초과</b>' : ''}</p>` : ''}
+    </section>
+    <section class="card">
+      <h3>6. 대지와 도로 · 주차 · 조경</h3>
+      <table class="kv">
+        <tr><th>접도 요건</th><td>너비 ${r.road.reqRoad}m 이상 도로에 ${r.road.reqFront}m 이상 접함 ${r.road.large ? '(연면적 2천㎡ 이상)' : ''} · 현황 ${r.road.roadWidth != null ? r.road.roadWidth + 'm 도로' : '미입력'}${r.road.frontage != null ? ' / ' + r.road.frontage + 'm 접함' : ''}</td></tr>
+        <tr><th>법정 주차대수</th><td>${r.parking.items.length ? `<b>${fmt(r.parking.total, 0)} 대</b> 이상<ul class="small">${r.parking.items.map((i) => `<li>${esc(i.name)} ${fmt(i.area)}㎡ · ${esc(i.unit)} → ${fmt(i.count)}대</li>`).join('')}</ul>${(r.parking.notes || []).map((n) => `<span class="small muted">${esc(n)}</span>`).join('')}` : '계획 용도·면적 입력 시 산정'}</td></tr>
+        <tr><th>조경면적</th><td>${r.landscape.area != null ? `대지면적의 ${r.landscape.ratio}% = <b>${fmt(r.landscape.area)} ㎡</b> 이상 ` : ''}<span class="small muted">${esc(r.landscape.basis)}</span></td></tr>
+      </table>
+    </section>
+    <section class="card">
+      <h3>7. 필요 인허가 · 심의 · 평가</h3>
+      <table class="tbl">
+        <thead><tr><th>행위</th><th>판정</th><th>근거</th></tr></thead>
+        <tbody>${r.processes.filter((x) => x.status !== 'na' && !['predesign', 'schematic', 'permitdesign', 'detail', 'construction'].includes(x.id)).map((x) =>
+          `<tr><td>${esc(AP.processById(x.id).name)}</td><td>${badge(x.status)}</td><td class="small">${esc(x.reason)}</td></tr>`).join('')}</tbody>
+      </table>
+    </section>
+    ${r.flagNotes.length || r.notes.length ? `<section class="card"><h3>8. 지역·지구 유의사항</h3><ul>${r.flagNotes.map((f) => `<li><b>${esc(f.name)}</b> — ${esc(f.note)}</li>`).join('')}${r.notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul></section>` : ''}
+    <section class="card">
+      <h3>적용 법규 및 버전</h3>
+      <table class="tbl small">
+        <thead><tr><th>조항</th><th>근거</th><th>적용 버전</th><th></th></tr></thead>
+        <tbody>${r.applied.map((a) => `<tr><td>${esc(a.rule.title)}${a.rule.verify ? ' ⚠' : ''}</td><td>${esc(a.rule.law)} ${esc(a.rule.article)}</td><td>${esc(a.version.label)}${a.version.from ? ' (' + a.version.from + ' 시행)' : ''}</td><td>${a.pinned ? '<b class="badge cus">고정</b>' : ''}${a.isCurrent ? '' : '<b class="badge chk">종전</b>'}</td></tr>`).join('')}</tbody>
+      </table>
+      <p class="small muted">⚠ 표시는 개략값입니다. 본 검토는 계획 단계 참고용이며, 인허가 전 법령·조례 원문과 관계기관 협의로 확인해야 합니다.</p>
+    </section>`;
+  }
+
+  /* 보고서 */
+  function viewReport(p) {
+    const r = AP.Review.run(p);
+    const sched = AP.Schedule.build(p, r);
+    return `
+    <div class="report-actions no-print"><button data-tab-go="review">← 검토로 돌아가기</button><button class="primary" data-act="print">인쇄 / PDF 저장</button></div>
+    <article class="report">
+      <header class="rep-head">
+        <div><h1>법규 검토 보고서</h1><p>${esc(p.name)}</p></div>
+        <div class="small">작성일 ${AP.today()}<br>법규 기준일 ${esc(r.baseDate)} ${p.law.mode === 'fixed' ? '(고정)' : '(최신)'}</div>
+      </header>
+      <section class="rep-summary">
+        <div><span>용도지역</span><b>${esc(r.zone ? r.zone.name : '-')}</b></div>
+        <div><span>대지면적</span><b>${fmt(r.siteArea)}㎡</b></div>
+        <div><span>건폐율 / 용적률</span><b>${fmt(r.density.bcr)}% / ${fmt(r.density.far)}%</b></div>
+        <div><span>최대 지상 연면적</span><b>${fmt(r.density.maxGfaAbove)}㎡</b></div>
+        <div><span>법정 주차</span><b>${r.parking.items.length ? fmt(r.parking.total, 0) + '대' : '-'}</b></div>
+        <div><span>개략 사업기간</span><b>${sched.totalWeeks}주 (약 ${Math.round(sched.totalWeeks / 4.345)}개월)</b></div>
+      </section>
+      ${reviewBody(p, r)}
+      <section class="card">
+        <h3>9. 개략 일정</h3>
+        ${ganttHTML(sched, false)}
+        <p class="small muted">착수 ${sched.start} → 사용승인 ${AP.Schedule.addWeeks(sched.start, sched.totalWeeks)} (총 ${sched.totalWeeks}주)</p>
+      </section>
+    </article>`;
+  }
+
+  /* 3. 일정표 */
+  function viewSchedule(p) {
+    const r = AP.Review.run(p);
+    const sched = AP.Schedule.build(p, r);
+    const ov = p.schedule.overrides;
+    const optional = sched.all.filter((t) => !t.include && !t.custom);
+    const endDate = AP.Schedule.addWeeks(sched.start, sched.totalWeeks);
+    return `
+    <section class="card">
+      <h2>개략 일정표</h2>
+      <div class="row gap align-end">
+        ${input(p, 'schedule.startDate', { label: '착수일', type: 'date' })}
+        <div class="stat"><span>총 기간</span><b>${sched.totalWeeks}주 · 약 ${Math.round(sched.totalWeeks / 4.345)}개월</b></div>
+        <div class="stat"><span>사용승인 예정</span><b>${endDate}</b></div>
+        <div class="grow"></div>
+        <button data-act="csv">CSV 내보내기</button>
+        <button data-act="sched-reset">기본값으로 초기화</button>
+      </div>
+      <p class="muted small">기간·지연(선행 완료 후 대기)을 바꾸면 후속 행위가 자동으로 밀립니다. <span class="crit-sample"></span> 붉은 테두리 = 주공정(전체 기간을 결정하는 행위).</p>
+      <div class="legend">${Object.entries(AP.PHASES).map(([k, v]) => `<span><i style="background:${v.color}"></i>${v.name}</span>`).join('')}</div>
+      ${ganttHTML(sched, true, ov)}
+    </section>
+
+    <section class="card">
+      <h3>추가 가능한 행위</h3>
+      <p class="muted small">법규 검토상 '검토 필요' 또는 '해당 없음'으로 판정된 행위입니다. 필요하면 체크해 일정에 넣으세요.</p>
+      <table class="tbl">
+        <thead><tr><th></th><th>행위</th><th>판정</th><th>근거</th></tr></thead>
+        <tbody>${optional.map((t) => `<tr><td><input type="checkbox" data-sched-inc="${t.id}"></td><td>${esc(t.name)}</td><td>${badge(t.status)}</td><td class="small">${esc(t.reason || t.desc)}</td></tr>`).join('')}</tbody>
+      </table>
+    </section>
+
+    <section class="card">
+      <h3>행위 직접 추가</h3>
+      <div class="row gap align-end wrap">
+        <label class="fld grow"><span>행위명</span><input id="cName" placeholder="예: 도시계획시설 결정, 사전재해영향성 검토, 공공기여 협상…"></label>
+        <label class="fld"><span>기간(주)</span><input id="cDur" type="number" value="4" style="width:6em"></label>
+        <label class="fld"><span>선행 행위</span><select id="cDep">${sched.all.filter((t) => t.include).map((t) => `<option value="${t.id}" ${t.id === 'schematic' ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></label>
+        <label class="fld"><span>후행 행위(이 행위 완료 후 시작)</span><select id="cSucc"><option value="">없음</option>${sched.all.filter((t) => t.include).map((t) => `<option value="${t.id}" ${t.id === 'permit' ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></label>
+        <button class="primary" data-act="add-custom">추가</button>
+      </div>
+    </section>`;
+  }
+
+  function ganttHTML(sched, editable, ov = {}) {
+    const total = Math.max(sched.totalWeeks, 1);
+    const pct = (w) => (w / total * 100).toFixed(3) + '%';
+    // 월 눈금
+    const ticks = [];
+    const s = new Date(sched.start + 'T00:00:00');
+    const e = new Date(AP.Schedule.addWeeks(sched.start, total) + 'T00:00:00');
+    const m = new Date(s.getFullYear(), s.getMonth() + 1, 1);
+    const stepM = total > 160 ? 6 : total > 80 ? 3 : 1;
+    while (m <= e) {
+      const w = (m - s) / (7 * 864e5);
+      if (m.getMonth() % stepM === 0) ticks.push(`<i style="left:${pct(w)}"><span>${m.getFullYear() % 100}.${String(m.getMonth() + 1).padStart(2, '0')}</span></i>`);
+      m.setMonth(m.getMonth() + 1);
+    }
+    return `<div class="gantt ${editable ? 'editable' : ''}">
+      <div class="g-row g-head"><div class="g-name">행위</div>${editable ? '<div class="g-num">기간(주)</div><div class="g-num">지연(주)</div>' : '<div class="g-num">기간</div>'}<div class="g-date">시작 ~ 종료</div><div class="g-bar"><div class="ticks">${ticks.join('')}</div></div></div>
+      ${sched.tasks.map((t) => {
+        const color = (AP.PHASES[t.phase] || AP.PHASES.custom).color;
+        const changed = ov[t.id] && (ov[t.id].duration != null || ov[t.id].lag);
+        return `<div class="g-row ${t.critical ? 'crit' : ''}">
+          <div class="g-name">${editable ? (t.custom ? `<button class="x" data-act="del-custom" data-id="${t.id}" title="삭제">×</button>` : `<input type="checkbox" checked data-sched-inc="${t.id}" title="일정에서 제외">`) : ''}
+            <span title="${esc(t.reason)}">${esc(t.name)}</span>${t.status === 'check' ? ' <b class="badge chk">검토</b>' : ''}</div>
+          ${editable ? `<div class="g-num"><input type="number" min="0" step="1" value="${t.duration}" data-dur="${t.id}" class="${changed ? 'changed' : ''}" title="기본 ${t.defaultDuration}주"></div>
+            <div class="g-num"><input type="number" min="0" step="1" value="${t.lag}" data-lag="${t.id}"></div>` : `<div class="g-num">${t.duration}주</div>`}
+          <div class="g-date small">${AP.Schedule.addWeeks(sched.start, t.es).slice(2)} ~ ${AP.Schedule.addWeeks(sched.start, t.ef).slice(2)}</div>
+          <div class="g-bar"><div class="bar" style="left:${pct(t.es)};width:${t.duration ? pct(t.duration) : '2px'};background:${color}" title="${esc(t.name)} · ${t.duration}주${t.slack ? ' · 여유 ' + t.slack + '주' : ''}"></div></div>
+        </div>`;
+      }).join('')}
+    </div>`;
+  }
+
+  /* 법규 DB */
+  function viewLawDB(p) {
+    const checked = AP.Store.checked();
+    const settings = AP.Store.settings();
+    const srv = state.server;
+    const add = state.addVersionFor && AP.ruleById(state.addVersionFor);
+    return `
+    <section class="card">
+      <h2>법규 DB</h2>
+      <p class="muted">DB 수록 기준일 <b>${AP.DB_BASELINE}</b>. '개정 확인'을 누르면 국가법령정보센터에서 각 법령의 현행 시행일자를 조회해, DB 기준일(또는 사용자 확인일) 이후 개정된 법령을 표시합니다.
+      개정 내용을 확인한 뒤 수치가 바뀌었으면 <b>버전 추가</b>로 새 시행일의 값을 등록하고, 바뀌지 않았으면 <b>확인 완료</b>를 누르세요.</p>
+      <div class="row gap">
+        <button class="primary" data-act="law-check" ${srv && srv.law ? '' : 'disabled'}>개정 확인(국가법령정보센터)</button>
+        <span class="small muted">${srv && srv.law ? '국가법령정보 API 연결됨' : '국가법령정보 API 미연결 — 로컬 서버와 LAW_OC 설정 필요. 원문 링크로 직접 확인하세요.'}</span>
+      </div>
+      <table class="tbl">
+        <thead><tr><th>조항</th><th>법령</th><th>버전(시행일)</th><th>법령 현행 시행일</th><th>확인일</th><th></th></tr></thead>
+        <tbody>${AP.RULES.map((r) => {
+          const vs = AP.Law.versionsOf(r.id);
+          const lc = state.lawCheck[r.lawQuery];
+          const st = lc && !lc.error ? AP.Law.staleness(r, lc) : null;
+          return `<tr class="${st && st.stale ? 'stale' : ''}">
+            <td>${esc(r.title)}${r.verify ? ' <span class="warn-dot" title="개략값">⚠</span>' : ''}<br><span class="small muted">${esc(r.scope === 'national' ? '전국' : (AP.regionById(r.scope) || {}).name)}</span></td>
+            <td class="small"><a href="${lawLink(r)}" target="_blank" rel="noopener">${esc(r.law)}</a><br>${esc(r.article)}</td>
+            <td class="small">${vs.map((v) => `<div>${esc(v.label)}${v.from ? ' · ' + v.from : ''}${v.user ? ` <button class="x" data-act="del-version" data-rule="${r.id}" data-key="${esc(v.key)}" title="삭제">×</button>` : ''}</div>`).join('')}</td>
+            <td class="small">${lc ? (lc.error ? `<span class="muted">${esc(lc.error)}</span>` : `${AP.fmtDate(lc.efYd)}${st && st.stale ? ' <b class="badge req">개정 확인 필요</b>' : ' <b class="badge ok">반영됨</b>'}${st && st.future ? ' <b class="badge cus">시행예정</b>' : ''}${lc.link ? ` <a href="${esc(lc.link)}" target="_blank" rel="noopener">원문</a>` : ''}`) : '-'}</td>
+            <td class="small">${esc(checked[r.id] || AP.DB_BASELINE)}</td>
+            <td class="nowrap"><button data-act="add-version" data-rule="${r.id}">버전 추가</button> <button class="ghost" data-act="mark-checked" data-rule="${r.id}">확인 완료</button></td></tr>`;
+        }).join('')}</tbody>
+      </table>
+    </section>
+    ${add ? `<section class="card" id="addVersion">
+      <h3>버전 추가 — ${esc(add.title)}</h3>
+      <p class="muted small">개정 법령의 시행일과 바뀐 값을 입력합니다. 값은 현재 버전을 복사해 두었으니 바뀐 숫자만 고치세요. 프로젝트는 기준일에 따라 자동으로 이 버전을 쓰게 됩니다.</p>
+      <div class="grid3">
+        <label class="fld"><span>시행일</span><input id="vFrom" type="date" value="${AP.today()}"></label>
+        <label class="fld"><span>버전 이름</span><input id="vLabel" placeholder="예: 2026.3.1 시행 개정"></label>
+        <label class="fld"><span>설명</span><input id="vNote" value="${esc(AP.Law.versionAt(add.id, AP.today()).note || '')}"></label>
+      </div>
+      <label class="fld"><span>값(JSON)</span><textarea id="vValue" rows="10">${esc(JSON.stringify(AP.Law.versionAt(add.id, '9999-12-31').value, null, 2))}</textarea></label>
+      <div class="row gap"><button class="primary" data-act="save-version" data-rule="${add.id}">저장</button><button data-act="cancel-version">취소</button></div>
+    </section>` : ''}
+    <section class="card">
+      <h3>연결 설정</h3>
+      <div class="row gap align-end">
+        <label class="fld grow"><span>API 서버 주소 (같은 서버에서 열었으면 비워두세요)</span><input id="apiBase" value="${esc(settings.apiBase)}" placeholder="예: http://localhost:8787"></label>
+        <button data-act="save-settings">저장 · 연결 확인</button>
+      </div>
+      <p class="small muted">서버 상태: ${srv ? `연결됨 · 브이월드 ${srv.vworld ? '✔' : '✖'} · 국가법령정보 ${srv.law ? '✔' : '✖'}` : '연결 안 됨(수동 모드)'}</p>
+    </section>`;
+  }
+
+  /* ── 이벤트 ───────────────────────────────── */
+  function onChange(e) {
+    const t = e.target;
+    const p = current();
+    if (t.id === 'projectSelect') { state.projectId = t.value; state.addrResults = []; state.msg = ''; return render(); }
+    if (t.dataset.bind) {
+      const v = t.type === 'checkbox' ? t.checked : t.value;
+      setPath(p, t.dataset.bind, v);
+      if (t.dataset.bind === 'site.address' && !p.site.region) p.site.region = AP.detectRegion(v);
+      save(p); return render();
+    }
+    if (t.dataset.flag) {
+      const f = t.dataset.flag;
+      p.site.flags = t.checked ? [...new Set([...p.site.flags, f])] : p.site.flags.filter((x) => x !== f);
+      save(p); return render();
+    }
+    if (t.dataset.pin) {
+      if (t.value) p.law.pins[t.dataset.pin] = t.value; else delete p.law.pins[t.dataset.pin];
+      save(p); return render();
+    }
+    if (t.dataset.useI != null) {
+      p.plan.uses[+t.dataset.useI][t.dataset.k] = t.value;
+      save(p); return render();
+    }
+    if (t.dataset.dur || t.dataset.lag) {
+      const id = t.dataset.dur || t.dataset.lag, key = t.dataset.dur ? 'duration' : 'lag';
+      const v = Math.max(0, Math.round(+t.value || 0));
+      const c = p.schedule.custom.find((x) => x.id === id);
+      if (c) c[key] = v; else (p.schedule.overrides[id] = p.schedule.overrides[id] || {})[key] = v;
+      save(p); return render();
+    }
+    if (t.dataset.schedInc) {
+      const id = t.dataset.schedInc;
+      const c = p.schedule.custom.find((x) => x.id === id);
+      if (c) c.include = t.checked; else (p.schedule.overrides[id] = p.schedule.overrides[id] || {}).include = t.checked;
+      save(p); return render();
+    }
+    if (t.dataset.act === 'import' && t.files[0]) {
+      t.files[0].text().then((txt) => {
+        try {
+          const obj = JSON.parse(txt);
+          const np = Object.assign(AP.newProject(), obj, { id: AP.uid() });
+          AP.Store.saveProject(np); state.projectId = np.id; toast('가져왔습니다.'); render();
+        } catch (err) { toast('JSON을 읽을 수 없습니다.'); }
+      });
+    }
+  }
+
+  async function onClick(e) {
+    const b = e.target.closest('button, [data-tab-go]');
+    if (!b) return;
+    if (b.dataset.tab) { state.tab = b.dataset.tab; return render(); }
+    if (b.dataset.tabGo) { state.tab = b.dataset.tabGo; render(); return window.scrollTo(0, 0); }
+    if (b.id === 'btnNewProject') {
+      const name = prompt('프로젝트 이름', '새 프로젝트');
+      if (name == null) return;
+      const np = AP.newProject(name); AP.Store.saveProject(np); state.projectId = np.id; state.tab = 'project';
+      return render();
+    }
+    const p = current();
+    const act = b.dataset.act;
+    switch (act) {
+      case 'export': download(`${p.name}.json`, JSON.stringify(p, null, 2), 'application/json'); break;
+      case 'duplicate': { const np = JSON.parse(JSON.stringify(p)); np.id = AP.uid(); np.name += ' (사본)'; np.createdAt = new Date().toISOString(); AP.Store.saveProject(np); state.projectId = np.id; render(); break; }
+      case 'delete': if (confirm(`'${p.name}' 프로젝트를 삭제할까요?`)) { AP.Store.deleteProject(p.id); state.projectId = null; render(); } break;
+      case 'to-latest': p.law.mode = 'latest'; p.law.pins = {}; save(p); toast('모든 조항을 최신 법규로 갱신했습니다.'); render(); break;
+      case 'lookup': await lookupAddress(p); break;
+      case 'pick-addr': await pickAddress(p, state.addrResults[+b.dataset.i]); break;
+      case 'add-use': p.plan.uses.push({ use: '', area: '' }); save(p); render(); break;
+      case 'del-use': p.plan.uses.splice(+b.dataset.i, 1); save(p); render(); break;
+      case 'report': state.tab = 'report'; render(); window.scrollTo(0, 0); break;
+      case 'print': window.print(); break;
+      case 'csv': { const r = AP.Review.run(p); download(`${p.name}_일정.csv`, AP.Schedule.toCSV(AP.Schedule.build(p, r)), 'text/csv'); break; }
+      case 'sched-reset': if (confirm('일정 조정값(기간·지연·포함 여부)을 기본값으로 되돌릴까요? 직접 추가한 행위는 유지됩니다.')) { p.schedule.overrides = {}; save(p); render(); } break;
+      case 'add-custom': {
+        const name = $('#cName').value.trim();
+        if (!name) return toast('행위명을 입력하세요.');
+        p.schedule.custom.push({ id: 'c_' + AP.uid(), name, duration: Math.max(0, +$('#cDur').value || 0), lag: 0, deps: [$('#cDep').value].filter(Boolean), succ: [$('#cSucc').value].filter(Boolean), include: true });
+        save(p); render(); break;
+      }
+      case 'del-custom': p.schedule.custom = p.schedule.custom.filter((x) => x.id !== b.dataset.id); save(p); render(); break;
+      case 'law-check': await lawCheck(); break;
+      case 'add-version': state.addVersionFor = b.dataset.rule; render(); $('#addVersion').scrollIntoView({ behavior: 'smooth' }); break;
+      case 'cancel-version': state.addVersionFor = null; render(); break;
+      case 'save-version': {
+        let value;
+        try { value = JSON.parse($('#vValue').value); } catch (err) { return toast('값(JSON) 형식이 올바르지 않습니다.'); }
+        const from = $('#vFrom').value;
+        if (!from) return toast('시행일을 입력하세요.');
+        const uv = AP.Store.userVersions();
+        (uv[b.dataset.rule] = uv[b.dataset.rule] || []).push({ key: 'u_' + AP.uid(), from, label: $('#vLabel').value || `${from} 시행(사용자)`, value, note: $('#vNote').value });
+        AP.Store.saveUserVersions(uv);
+        const ck = AP.Store.checked(); ck[b.dataset.rule] = AP.today(); AP.Store.saveChecked(ck);
+        state.addVersionFor = null; toast('버전을 추가했습니다.'); render(); break;
+      }
+      case 'del-version': {
+        if (!confirm('이 사용자 버전을 삭제할까요?')) return;
+        const uv = AP.Store.userVersions();
+        uv[b.dataset.rule] = (uv[b.dataset.rule] || []).filter((v) => v.key !== b.dataset.key);
+        AP.Store.saveUserVersions(uv); render(); break;
+      }
+      case 'mark-checked': { const ck = AP.Store.checked(); ck[b.dataset.rule] = AP.today(); AP.Store.saveChecked(ck); toast('확인일을 기록했습니다.'); render(); break; }
+      case 'save-settings': {
+        const s = AP.Store.settings(); s.apiBase = $('#apiBase').value.trim(); AP.Store.saveSettings(s);
+        await checkServer(); toast(state.server ? '서버에 연결되었습니다.' : '서버에 연결할 수 없습니다.'); render(); break;
+      }
+    }
+  }
+
+  async function lookupAddress(p) {
+    if (!p.site.address) return toast('주소를 입력하세요.');
+    p.site.region = AP.detectRegion(p.site.address) || p.site.region; save(p);
+    if (!(state.server && state.server.vworld)) { state.msg = '자동 조회 불가(서버/인증키 없음) — 지자체를 주소로 판별했습니다. 나머지는 직접 입력하세요.'; return render(); }
+    try {
+      state.msg = '조회 중…'; render();
+      const r = await AP.Api.searchAddress(p.site.address);
+      state.addrResults = r.items || [];
+      state.msg = state.addrResults.length ? '검색 결과에서 대지를 선택하세요.' : '검색 결과가 없습니다.';
+      if (state.addrResults.length === 1) return pickAddress(p, state.addrResults[0]);
+    } catch (err) { state.msg = '조회 실패: ' + err.message; }
+    render();
+  }
+
+  async function pickAddress(p, a) {
+    try {
+      state.msg = '토지이용계획 조회 중…'; render();
+      const d = await AP.Api.parcel(a.pnu ? { pnu: a.pnu } : { x: a.x, y: a.y });
+      const parsed = AP.parseLandUse(d.landUse.map((u) => u.name));
+      Object.assign(p.site, {
+        address: a.road || a.title || p.site.address, jibun: a.parcel || d.jibun, pnu: d.pnu,
+        siteArea: d.area ?? p.site.siteArea, landCategory: d.landCategory || p.site.landCategory,
+        landUseRaw: d.landUse, lookupAt: AP.today(),
+        zone: parsed.zone || p.site.zone, flags: [...new Set([...p.site.flags, ...parsed.flags])],
+      });
+      p.site.region = AP.detectRegion(p.site.address) || AP.detectRegion(p.site.jibun) || p.site.region;
+      save(p); state.addrResults = [];
+      state.msg = `조회 완료 — ${parsed.zone ? AP.zoneByCode(parsed.zone).name : '용도지역 자동 판별 실패(직접 선택)'}${d.landUse.length > 1 ? ' · 용도지역이 둘 이상이면 면적 비율로 가중 산정해야 합니다(국토계획법 제84조).' : ''}`;
+    } catch (err) { state.msg = '토지이용계획 조회 실패: ' + err.message; }
+    render();
+  }
+
+  async function lawCheck() {
+    const queries = [...new Set(AP.RULES.map((r) => r.lawQuery))];
+    toast('국가법령정보센터 조회 중…');
+    await Promise.all(queries.map(async (q) => {
+      try {
+        const r = await AP.Api.law(q);
+        const norm = (s) => (s || '').replace(/\s/g, '');
+        const hit = r.items.find((x) => norm(x.name) === norm(q)) || r.items[0];
+        state.lawCheck[q] = hit ? { efYd: AP.fmtDate(hit.efYd), link: hit.link, name: hit.name } : { error: '검색 결과 없음' };
+      } catch (err) { state.lawCheck[q] = { error: err.message }; }
+    }));
+    render();
+  }
+
+  async function checkServer() {
+    try { state.server = await AP.Api.health(); } catch (err) { state.server = null; }
+  }
+
+  function download(name, content, type) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([content], { type }));
+    a.download = name.replace(/[\\/:*?"<>|]/g, '_');
+    a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+
+  document.addEventListener('change', onChange);
+  document.addEventListener('click', onClick);
+  render();
+  checkServer().then(() => { if (state.server) render(); });
+
+  AP._state = state; AP._render = render; // 디버그용
+})();

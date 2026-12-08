@@ -1,0 +1,52 @@
+/* 인허가·설계·공사 행위 카탈로그 (개략 일정용)
+ * duration: 기본 소요기간(주), deps: 선행 행위(완료 후 시작, FS 관계)
+ * phase: 단계 구분 — 일정표 색상/그룹에 사용
+ * 실제 필요 여부는 engine/review.js 의 evaluateProcesses()가 법규 검토 결과로 판정한다. */
+window.AP = window.AP || {};
+
+AP.PHASES = {
+  design: { name: '설계', color: '#4f7cff' },
+  review: { name: '심의·평가', color: '#f08a24' },
+  permit: { name: '인허가', color: '#d64545' },
+  build:  { name: '공사', color: '#2e9e6b' },
+  custom: { name: '사용자 추가', color: '#8a63d2' },
+};
+
+AP.PROCESSES = [
+  { id: 'predesign', name: '사전 법규검토·대지분석', phase: 'design', duration: 2, deps: [] },
+  { id: 'dupa',      name: '지구단위계획 결정(변경)', phase: 'review', duration: 26, deps: ['predesign'],
+    desc: '지구단위계획 수립·변경 입안, 주민열람, 도시·건축공동위원회 심의, 결정고시' },
+  { id: 'schematic', name: '계획설계',               phase: 'design', duration: 6, deps: ['predesign'] },
+  { id: 'devact',    name: '개발행위허가(도시계획위원회 심의)', phase: 'review', duration: 8, deps: ['schematic'],
+    desc: '토지형질변경 등. 건축허가 시 의제처리 가능하나 심의는 선행' },
+  { id: 'sanji',     name: '산지전용허가 협의',       phase: 'review', duration: 8, deps: ['schematic'] },
+  { id: 'nongji',    name: '농지전용허가 협의',       phase: 'review', duration: 6, deps: ['schematic'] },
+  { id: 'heritage',  name: '국가유산 현상변경 허가',  phase: 'review', duration: 8, deps: ['schematic'] },
+  { id: 'military',  name: '군사시설 보호구역 협의',  phase: 'review', duration: 6, deps: ['schematic'] },
+  { id: 'envsmall',  name: '소규모 환경영향평가',     phase: 'review', duration: 12, deps: ['schematic'] },
+  { id: 'traffic',   name: '교통영향평가',            phase: 'review', duration: 12, deps: ['schematic'] },
+  { id: 'landscape', name: '경관심의',                phase: 'review', duration: 6, deps: ['schematic'] },
+  { id: 'underground', name: '지하안전평가',          phase: 'review', duration: 14, deps: ['schematic'],
+    desc: '평가서 작성 및 협의(소규모는 기간 단축)' },
+  { id: 'firepbd',   name: '소방 성능위주설계 평가',  phase: 'review', duration: 8, deps: ['schematic'] },
+  { id: 'archreview', name: '건축위원회 심의(건축심의)', phase: 'review', duration: 8, deps: ['schematic', 'traffic', 'landscape', 'dupa'],
+    desc: '지자체에 따라 교통·경관 등과 통합심의 가능' },
+  { id: 'permitdesign', name: '중간설계(허가도서 작성)', phase: 'design', duration: 6, deps: ['schematic'] },
+  { id: 'permit',    name: '건축허가(관계기관 협의 포함)', phase: 'permit', duration: 6,
+    deps: ['permitdesign', 'devact', 'sanji', 'nongji', 'heritage', 'military', 'envsmall', 'underground', 'firepbd', 'archreview', 'dupa'],
+    desc: '소방 건축허가 동의, 에너지절약계획서 등 협의 포함' },
+  { id: 'detail',    name: '실시설계',                phase: 'design', duration: 14, deps: ['permit'] },
+  { id: 'structreview', name: '구조안전 심의',        phase: 'review', duration: 4, deps: ['detail'] },
+  { id: 'excavreview',  name: '굴토 심의',            phase: 'review', duration: 4, deps: ['detail'] },
+  { id: 'start',     name: '착공신고',                phase: 'permit', duration: 2, deps: ['detail', 'structreview', 'excavreview'] },
+  { id: 'construction', name: '공사',                 phase: 'build',  duration: 52, deps: ['start'] },
+  { id: 'completion', name: '사용승인',               phase: 'permit', duration: 4, deps: ['construction'] },
+];
+AP.processById = (id) => AP.PROCESSES.find((p) => p.id === id);
+
+/* 공사기간 개략 산정(주): 기본 12주 + 지하층당 6주 + 지상층당 3주 */
+AP.estimateConstructionWeeks = (floorsAbove, floorsBelow) => {
+  const a = Math.max(0, +floorsAbove || 0), b = Math.max(0, +floorsBelow || 0);
+  if (!a && !b) return 52;
+  return Math.round(12 + b * 6 + a * 3);
+};
