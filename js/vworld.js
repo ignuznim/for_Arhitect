@@ -4,8 +4,8 @@
 window.AP = window.AP || {};
 
 AP.VWorld = {
-  key() { return AP.Store.settings().vworldKey || ''; },
-  domain() { return AP.Store.settings().vworldDomain || location.origin; },
+  key() { return AP.Store.settings().vworldKey || (AP.CONFIG && AP.CONFIG.vworldKey) || ''; },
+  domain() { return AP.Store.settings().vworldDomain || (AP.CONFIG && AP.CONFIG.vworldDomain) || location.origin; },
 
   jsonp(url, timeout = 12000) {
     return new Promise((resolve, reject) => {

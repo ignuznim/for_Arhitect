@@ -468,13 +468,13 @@
     return `
     <section class="card">
       <h2>GitHub 저장소에 프로젝트 저장</h2>
-      <p class="muted">프로젝트와 사용자 법규 DB를 GitHub 저장소에 JSON 파일로 저장합니다. 어느 PC에서든 같은 토큰으로 연결하면 같은 프로젝트를 이어서 작업할 수 있습니다.</p>
-      <p class="callout small"><b>주의</b> — 공개(public) 저장소에 저장하면 주소·계획 내용이 누구에게나 보입니다. 프로젝트 데이터는 <b>비공개(private) 저장소</b>를 따로 만들어 저장하는 것을 권장합니다.</p>
+      <p class="muted">프로젝트와 사용자 법규 DB를 사이트와 같은 GitHub 저장소의 <b>${esc(AP.GH.cfg().branch)}</b> 브랜치에 저장합니다. 어느 PC에서든 같은 토큰과 비밀번호로 연결하면 같은 프로젝트를 이어서 작업할 수 있습니다.</p>
+      <p class="callout small"><b>비공개 보관</b> — 저장소는 공개지만, 프로젝트 내용은 이 브라우저에서 <b>프로젝트 비밀번호로 암호화(AES-256)</b>한 뒤 올라갑니다. 저장소에는 암호문만 남고, 파일명·커밋 메시지에도 프로젝트 이름이 들어가지 않습니다. 비밀번호를 잃어버리면 복구할 수 없으니 따로 보관하세요.</p>
       <div class="grid4">
-        <label class="fld"><span>저장소 (소유자/이름)</span><input id="ghRepo" value="${esc(st.ghRepo || '')}" placeholder="예: ignuznim/arch-projects"></label>
-        <label class="fld"><span>브랜치</span><input id="ghBranch" value="${esc(st.ghBranch || 'main')}"></label>
-        <label class="fld"><span>폴더</span><input id="ghPath" value="${esc(st.ghPath || 'projects')}"></label>
         <label class="fld"><span>토큰 (Fine-grained PAT)</span><input id="ghToken" type="password" value="${esc(st.ghToken || '')}" placeholder="github_pat_…"></label>
+        <label class="fld"><span>프로젝트 비밀번호</span><input id="ghPass" type="password" value="${esc(st.ghPass || '')}" placeholder="모든 PC에서 같은 비밀번호"></label>
+        <label class="fld"><span>저장소</span><input id="ghRepo" value="${esc(st.ghRepo || '')}" placeholder="${esc(AP.CONFIG.ghRepo)}"></label>
+        <label class="fld"><span>브랜치 / 폴더</span><input id="ghBranch" value="${esc(st.ghBranch || '')}" placeholder="${esc(AP.CONFIG.ghBranch)} / ${esc(AP.CONFIG.ghPath)}"></label>
       </div>
       <div class="row gap">
         <button class="primary" data-act="gh-connect">저장 · 연결</button>
@@ -484,17 +484,17 @@
       <p class="small">상태: ${AP.GH.enabled() ? `${{ ok: '✔', sync: '…', error: '✖', off: '' }[gh.state] || ''} ${esc(gh.msg)} ${gh.at ? '(' + esc(gh.at) + ')' : ''}` : '연결 안 됨 — 이 브라우저에만 저장 중'}</p>
       <details><summary>토큰 만드는 방법</summary><ol class="small">
         <li>GitHub → 오른쪽 위 프로필 → Settings → Developer settings → Personal access tokens → <b>Fine-grained tokens</b> → Generate new token</li>
-        <li>Repository access: <b>Only select repositories</b> → 프로젝트를 저장할 저장소 선택</li>
+        <li>Repository access: <b>Only select repositories</b> → <b>${esc(AP.CONFIG.ghRepo)}</b> 선택</li>
         <li>Permissions → Repository permissions → <b>Contents: Read and write</b></li>
-        <li>생성된 토큰을 위에 붙여 넣기. 토큰은 이 브라우저에만 저장되며 저장소에 올라가지 않습니다.</li>
+        <li>생성된 토큰을 위에 붙여 넣기. 토큰과 비밀번호는 이 브라우저에만 저장되며 저장소에 올라가지 않습니다.</li>
       </ol></details>
     </section>
     <section class="card">
       <h2>외부 데이터 연결</h2>
-      <p class="muted small">인증키는 이 브라우저에만 저장되고 저장소에는 올라가지 않습니다. 브이월드 키는 등록한 서비스 URL에서만 동작합니다.</p>
+      <p class="muted small">${AP.CONFIG.vworldKey ? '사이트 기본 인증키가 설정되어 있어 입력하지 않아도 됩니다. 아래에 입력하면 이 브라우저에서만 다른 키를 씁니다.' : '사이트 기본 인증키가 없습니다(js/config.js). 아래에 입력하면 이 브라우저에서 사용합니다.'} 브이월드 키는 등록한 서비스 URL에서만 동작합니다.</p>
       <div class="grid3">
-        <label class="fld"><span>브이월드 인증키</span><input id="vwKey" type="password" value="${esc(st.vworldKey || '')}" placeholder="발급받은 인증키"></label>
-        <label class="fld"><span>브이월드 등록 서비스 URL</span><input id="vwDomain" value="${esc(st.vworldDomain || '')}" placeholder="${esc(location.origin)}"></label>
+        <label class="fld"><span>브이월드 인증키</span><input id="vwKey" type="password" value="${esc(st.vworldKey || '')}" placeholder="${AP.CONFIG.vworldKey ? '사이트 기본 키 사용 중' : '발급받은 인증키'}"></label>
+        <label class="fld"><span>브이월드 등록 서비스 URL</span><input id="vwDomain" value="${esc(st.vworldDomain || '')}" placeholder="${esc(AP.CONFIG.vworldDomain || location.origin)}"></label>
         <label class="fld"><span>로컬 API 서버(선택)</span><input id="apiBase" value="${esc(st.apiBase || '')}" placeholder="예: http://localhost:8787"></label>
       </div>
       <div class="row gap"><button class="primary" data-act="save-settings">저장 · 연결 확인</button></div>
@@ -613,18 +613,20 @@
       case 'gh-connect': {
         const s = AP.Store.settings();
         s.ghRepo = $('#ghRepo').value.trim().replace(/^https?:\/\/github\.com\//, '').replace(/\.git$|\/$/g, '');
-        s.ghBranch = $('#ghBranch').value.trim() || 'main'; s.ghPath = $('#ghPath').value.trim() || 'projects'; s.ghToken = $('#ghToken').value.trim();
+        const [br, path] = $('#ghBranch').value.split('/').map((x) => x.trim());
+        s.ghBranch = br || ''; s.ghPath = path || '';
+        s.ghToken = $('#ghToken').value.trim(); s.ghPass = $('#ghPass').value;
         AP.Store.saveSettings(s);
-        if (!AP.GH.enabled()) { toast('저장소(소유자/이름)와 토큰을 입력하세요.'); return render(); }
+        if (!AP.GH.enabled()) { toast('토큰과 프로젝트 비밀번호를 입력하세요.'); return render(); }
         try {
           const info = await AP.GH.test();
           await AP.GH.pull(); state.projectId = null;
-          toast(info.private ? 'GitHub(비공개 저장소)에 연결했습니다.' : 'GitHub에 연결했습니다 — 공개 저장소이니 주의하세요.');
+          toast(`GitHub에 연결했습니다 (${info.private ? '비공개' : '공개'} 저장소 · 암호화 저장).`);
         } catch (err) { AP.GH.setStatus('error', err.message); toast('연결 실패: ' + err.message); }
         render(); break;
       }
       case 'gh-sync': try { await AP.GH.pull(); state.projectId = null; toast('동기화했습니다.'); } catch (err) { toast('동기화 실패: ' + err.message); } render(); break;
-      case 'gh-off': { const s = AP.Store.settings(); s.ghToken = ''; AP.Store.saveSettings(s); AP.GH.setStatus('off'); toast('연결을 해제했습니다. 데이터는 이 브라우저에 남아 있습니다.'); render(); break; }
+      case 'gh-off': { const s = AP.Store.settings(); s.ghToken = ''; s.ghPass = ''; AP.Store.saveSettings(s); AP.GH.setStatus('off'); toast('연결을 해제했습니다. 데이터는 이 브라우저에 남아 있습니다.'); render(); break; }
     }
   }
 

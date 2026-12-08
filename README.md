@@ -19,11 +19,13 @@
 
 **https://ignuznim.github.io/for_Arhitect/**
 
-- 프로젝트 데이터는 **설정 → GitHub 저장소에 프로젝트 저장**을 연결하면 GitHub 저장소에 JSON 파일로 저장됩니다(연결 전에는 브라우저에만 저장).
-  - 주소·계획 정보가 담기므로 **비공개 저장소**(예: `arch-projects`)를 따로 만들어 연결하는 것을 권장합니다.
-  - 토큰: Fine-grained personal access token, 해당 저장소만 선택, `Contents: Read and write`.
-  - 저장 위치: `projects/{프로젝트id}.json`, 사용자 법규 DB는 `projects/_lawdb.json`.
-- **브이월드**: 설정 → 외부 데이터 연결에 인증키를 입력하면, 주소로 토지이용계획을 자동 조회합니다. 인증키는 그 브라우저에만 저장되고 저장소에는 올라가지 않습니다.
+- **프로젝트 저장**: 사이트와 같은 저장소의 `data` 브랜치(`projects/` 폴더)에 저장합니다.
+  - 사이트와 코드는 공개지만, 프로젝트 내용은 브라우저에서 **프로젝트 비밀번호로 암호화(AES-256-GCM, PBKDF2)**한 뒤 올라가므로 저장소에는 암호문만 남습니다.
+  - 파일명은 무작위 id이고, 커밋 메시지에도 프로젝트 이름이 들어가지 않습니다.
+  - 설정 탭에 토큰과 프로젝트 비밀번호를 입력하면 연결됩니다. 토큰은 Fine-grained personal access token으로, 이 저장소만 선택하고 `Contents: Read and write` 권한을 줍니다.
+  - 토큰과 비밀번호는 브라우저에만 저장됩니다. 비밀번호를 잃어버리면 데이터를 복구할 수 없습니다.
+  - 연결하지 않으면 해당 브라우저(localStorage)에만 저장됩니다.
+- **브이월드**: `js/config.js`의 `vworldKey`에 인증키를 넣으면 모든 브라우저에서 주소로 토지이용계획을 자동 조회합니다. 브이월드 키는 등록한 서비스 URL에서만 동작하므로 웹페이지에 포함하는 것이 정상 사용 방식입니다. 설정 탭에서 브라우저별로 다른 키를 쓸 수도 있습니다.
   - 인증키 신청 시 서비스URL: `https://ignuznim.github.io`
   - 사용 API: 검색, 2D데이터, 국가중점
 - **법령 개정 확인**: 저장소 Settings → Secrets and variables → Actions에 `LAW_OC`(국가법령정보 OC 값)를 등록하세요.
@@ -54,7 +56,9 @@ js/engine/schedule.js 일정 계산(전진/후진, 주공정)
 js/app.js             화면
 server/server.js      (선택) 로컬 서버 + API 프록시
 js/vworld.js          브라우저에서 브이월드 직접 호출
-js/github.js          프로젝트·법규 DB를 GitHub 저장소와 동기화
+js/config.js          사이트 공통 설정(브이월드 키, 저장 위치)
+js/crypto.js          프로젝트 암호화(AES-GCM)
+js/github.js          프로젝트·법규 DB를 GitHub 저장소(data 브랜치)와 동기화
 scripts/check-laws.js 법령 시행일 조회 → data/law-status.json (GitHub Actions)
 ```
 
