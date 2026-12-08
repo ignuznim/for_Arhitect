@@ -88,6 +88,11 @@
     const fn = { project: viewProject, site: viewSite, model: viewModel, review: viewReview, report: viewReport, schedule: viewSchedule, checklist: viewChecklist, records: viewRecords, lawdb: viewLawDB, settings: viewSettings }[state.tab];
     view.innerHTML = fn(p);
     document.body.classList.toggle('tab-model', state.tab === 'model');
+    if (state.focusAddr) {
+      state.focusAddr = false;
+      const ai = view.querySelector('[data-bind="site.address"]');
+      if (ai) { ai.focus(); ai.setSelectionRange(ai.value.length, ai.value.length); }
+    }
     if (state.tab === 'model') mountModel(p); else if (AP.Site3D) AP.Site3D.unmount();
     document.body.classList.toggle('report-mode', state.tab === 'report');
   }
@@ -183,14 +188,17 @@
     <section class="card">
       <h2>대지 위치</h2>
       <div class="row gap align-end">
-        ${input(p, 'site.address', { label: '주소(도로명 또는 지번)', cls: 'grow', ph: '예: 서울특별시 마포구 월드컵북로 396' })}
+        ${input(p, 'site.address', { label: '주소(도로명 또는 지번) — Enter로 검색', cls: 'grow', ph: '예: 마포구 월드컵북로 396 또는 상암동 1601' })}
         <button class="primary" data-act="lookup">주소 조회</button>
         <a class="btn" href="https://www.eum.go.kr/web/am/amMain.jsp" target="_blank" rel="noopener">토지이음 열기 ↗</a>
       </div>
+      ${state.addrResults.length ? `<ul class="addr-drop" role="listbox">${state.addrResults.map((a, i) => `<li class="${i === state.addrSel ? 'on' : ''}" data-act-li="pick-addr" data-i="${i}" role="option">
+        <div><i class="tag">도로명</i>${a.road ? esc(a.road) : '<span class="muted">-</span>'}${a.bldg ? ` <span class="muted">(${esc(a.bldg)})</span>` : ''}</div>
+        <div><i class="tag">지번</i>${a.parcel ? esc(a.parcel) : '<span class="muted">-</span>'}</div></li>`).join('')}</ul>
+        <p class="small muted">↑↓로 고르고 Enter, 또는 클릭해서 대지를 선택하세요. Esc로 닫습니다.</p>` : ''}
       <p class="muted small">${caps.vworld ? '브이월드 API 연결됨 — 주소 조회 시 용도지역·지역지구·대지면적을 자동 입력합니다.'
         : '자동 조회를 쓰려면 <b>법규 DB → 연결 설정</b>에 브이월드 인증키를 입력하세요. 지금은 아래 항목을 직접 입력하는 <b>수동 모드</b>입니다.'}
         ${state.msg ? `<br><b>${esc(state.msg)}</b>` : ''}</p>
-      ${state.addrResults.length ? `<ul class="addr-list">${state.addrResults.map((a, i) => `<li><button data-act="pick-addr" data-i="${i}">${esc(a.title)}</button> <span class="small muted">${esc(a.parcel || '')}</span></li>`).join('')}</ul>` : ''}
       ${s.landUseRaw && s.landUseRaw.length ? `<details open><summary>토지이용계획 조회 결과 (${esc(s.lookupAt)} · PNU ${esc(s.pnu)})</summary>
         <ul class="chips">${s.landUseRaw.map((u) => `<li>${esc(u.name)}${u.conflict ? ` <em>(${esc(u.conflict)})</em>` : ''}</li>`).join('')}</ul></details>` : ''}
     </section>
@@ -862,7 +870,7 @@
       case 'duplicate': { const np = JSON.parse(JSON.stringify(p)); np.id = AP.uid(); np.name += ' (사본)'; np.createdAt = new Date().toISOString(); AP.Store.saveProject(np); state.projectId = np.id; render(); break; }
       case 'delete': if (confirm(`'${p.name}' 프로젝트를 삭제할까요?`)) { AP.Store.deleteProject(p.id); state.projectId = null; render(); } break;
       case 'to-latest': p.law.mode = 'latest'; p.law.pins = {}; save(p); toast('모든 조항을 최신 법규로 갱신했습니다.'); render(); break;
-      case 'lookup': await lookupAddress(p); break;
+      case 'lookup': state.addrQuery = p.site.address; await lookupAddress(p); break;
       case 'pick-addr': await pickAddress(p, state.addrResults[+b.dataset.i]); break;
       case 'rec-filter': state.recFilter = b.dataset.f; render(); break;
       case 'rec-add': {
@@ -982,7 +990,7 @@
     try {
       state.msg = '조회 중…'; render();
       const r = await AP.Api.searchAddress(p.site.address, state.caps);
-      state.addrResults = r.items || [];
+      state.addrResults = r.items || []; state.addrSel = 0; state.focusAddr = true;
       state.msg = state.addrResults.length ? '검색 결과에서 대지를 선택하세요.' : '검색 결과가 없습니다.';
       if (state.addrResults.length === 1) return pickAddress(p, state.addrResults[0]);
     } catch (err) { state.msg = '조회 실패: ' + err.message; }
@@ -995,7 +1003,7 @@
       const d = await AP.Api.parcel(a.pnu ? { pnu: a.pnu } : { x: a.x, y: a.y }, state.caps);
       const parsed = AP.parseLandUse(d.landUse.map((u) => u.name));
       Object.assign(p.site, {
-        address: a.road || a.title || p.site.address, jibun: a.parcel || d.jibun, pnu: d.pnu,
+        address: a.road || a.parcel || a.title || p.site.address, jibun: a.parcel || d.jibun, pnu: d.pnu,
         lon: a.x ? +a.x : p.site.lon, lat: a.y ? +a.y : p.site.lat,
         siteArea: d.area ?? p.site.siteArea, landCategory: d.landCategory || p.site.landCategory,
         landUseRaw: d.landUse, lookupAt: AP.today(),
@@ -1035,6 +1043,32 @@
     a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
 
+  /* 주소 입력: Enter 검색, ↑↓ 선택, Esc 닫기 */
+  document.addEventListener('keydown', (e) => {
+    const t = e.target;
+    if (!t.matches || !t.matches('[data-bind="site.address"]')) return;
+    const list = state.addrResults || [];
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      if (!list.length) return;
+      e.preventDefault();
+      state.addrSel = ((state.addrSel ?? -1) + (e.key === 'ArrowDown' ? 1 : -1) + list.length) % list.length;
+      document.querySelectorAll('.addr-drop li').forEach((li, i) => { li.classList.toggle('on', i === state.addrSel); if (i === state.addrSel) li.scrollIntoView({ block: 'nearest' }); });
+      return;
+    }
+    if (e.key === 'Escape') { state.addrResults = []; state.focusAddr = true; return render(); }
+    if (e.key !== 'Enter' || e.isComposing) return;
+    e.preventDefault();
+    const p = current();
+    const v = t.value.trim();
+    if (list.length && v === (state.addrQuery || '') && state.addrSel != null && list[state.addrSel]) return pickAddress(p, list[state.addrSel]);
+    state.addrQuery = v;
+    p.site.address = v;
+    lookupAddress(p);
+  });
+  document.addEventListener('click', (e) => {
+    const li = e.target.closest('[data-act-li="pick-addr"]');
+    if (li) pickAddress(current(), state.addrResults[+li.dataset.i]);
+  });
   document.addEventListener('change', onChange);
   document.addEventListener('click', onClick);
   AP.GH.onStatus = (st) => {

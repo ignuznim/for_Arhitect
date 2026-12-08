@@ -60,23 +60,29 @@ function findArray(obj, pred) {
 const vw = (base, params) => `${base}?${new URLSearchParams({ key: VWORLD_KEY, domain: VWORLD_DOMAIN, format: 'json', ...params })}`;
 
 async function searchAddress(q) {
-  const out = [];
-  for (const category of ['road', 'parcel']) {
+  const lists = await Promise.all(['road', 'parcel'].map(async (category) => {
     const data = await getJSON(vw('https://api.vworld.kr/req/search', {
       service: 'search', request: 'search', version: '2.0', crs: 'EPSG:4326', size: '10', page: '1',
       query: q, type: 'address', category,
-    }));
+    })).catch(() => ({}));
     const items = (data.response && data.response.result && data.response.result.items) || [];
-    for (const it of items) out.push({
+    return items.map((it) => ({
       category,
-      title: (it.address && (it.address.road || it.address.parcel)) || it.title || '',
       road: it.address && it.address.road || '',
       parcel: it.address && it.address.parcel || '',
+      bldg: it.address && it.address.bldnm || '',
       pnu: category === 'parcel' ? it.id : '',
-      x: it.point && it.point.x, y: it.point && it.point.y,
-    });
-    if (out.length) break;
+      x: it.point && +it.point.x, y: it.point && +it.point.y,
+    }));
+  }));
+  // 같은 대지 합치기(브라우저 쪽 AP.mergeAddress와 같은 규칙)
+  const norm = (t) => String(t || '').replace(/\s+/g, '').replace(/번지$/, '');
+  const out = lists[1].slice();
+  for (const r of lists[0]) {
+    const m = out.find((p) => r.parcel && norm(r.parcel).endsWith(norm(p.parcel).slice(-8)));
+    if (m) { m.road = m.road || r.road; } else out.push(r);
   }
+  for (const a of out) a.title = a.road || a.parcel;
   return { items: out };
 }
 

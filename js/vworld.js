@@ -44,25 +44,33 @@ AP.VWorld = {
     return null;
   },
 
+  /* 도로명·지번 둘 다로 검색해 같은 대지는 하나로 합치고, 빠진 쪽 주소는 좌표로 채운다 */
   async searchAddress(q) {
-    const out = [];
-    for (const category of ['road', 'parcel']) {
-      const data = await this.call('https://api.vworld.kr/req/search', {
-        service: 'search', request: 'search', version: '2.0', crs: 'EPSG:4326', size: '10', page: '1',
-        query: q, type: 'address', category,
-      });
-      const items = (data.response && data.response.result && data.response.result.items) || [];
-      for (const it of items) out.push({
-        category,
-        title: (it.address && (it.address.road || it.address.parcel)) || it.title || '',
-        road: (it.address && it.address.road) || '',
-        parcel: (it.address && it.address.parcel) || '',
-        pnu: category === 'parcel' ? it.id : '',
-        x: it.point && it.point.x, y: it.point && it.point.y,
-      });
-      if (out.length) break;
-    }
-    return { items: out };
+    const cats = await Promise.all(['road', 'parcel'].map((category) => this.call('https://api.vworld.kr/req/search', {
+      service: 'search', request: 'search', version: '2.0', crs: 'EPSG:4326', size: '10', page: '1',
+      query: q, type: 'address', category,
+    }).then((data) => ((data.response && data.response.result && data.response.result.items) || []).map((it) => ({
+      category,
+      road: (it.address && it.address.road) || '',
+      parcel: (it.address && it.address.parcel) || '',
+      bldg: (it.address && it.address.bldnm) || '',
+      pnu: category === 'parcel' ? it.id : '',
+      x: it.point && +it.point.x, y: it.point && +it.point.y,
+    }))).catch(() => [])));
+    const items = AP.mergeAddress(cats[0], cats[1]);
+    await Promise.all(items.filter((a) => (!a.road || !a.parcel) && a.x && a.y).slice(0, 10).map(async (a) => {
+      try {
+        const r = await this.call('https://api.vworld.kr/req/address', {
+          service: 'address', request: 'getAddress', version: '2.0', crs: 'EPSG:4326', point: `${a.x},${a.y}`, type: 'both',
+        });
+        for (const x of (r.response && r.response.result) || []) {
+          if (x.type === 'road' && !a.road) a.road = x.text || '';
+          if (x.type === 'parcel' && !a.parcel) a.parcel = x.text || '';
+        }
+      } catch (_) { /* 역지오코딩 실패 시 한쪽 주소만 표시 */ }
+    }));
+    for (const a of items) a.title = a.road || a.parcel;
+    return { items };
   },
 
   async parcel({ pnu, x, y }) {
@@ -95,4 +103,19 @@ AP.VWorld = {
       landUse: uses.map((u) => ({ name: u.prposAreaDstrcCodeNm, conflict: u.cnflcAtNm || '' })),
     };
   },
+};
+
+/* 도로명 결과와 지번 결과에서 같은 대지를 찾아 합침 */
+AP.mergeAddress = (roads, parcels) => {
+  const norm = (t) => String(t || '').replace(/\s+/g, '').replace(/번지$/, '');
+  const tail = (t) => { const k = String(t || '').replace(/번지/g, '').trim().split(/\s+/); return k.length >= 2 ? k[k.length - 2] + k[k.length - 1] : norm(t); };
+  const near = (a, b) => a.x && b.x && Math.abs(a.x - b.x) < 0.0004 && Math.abs(a.y - b.y) < 0.0004;
+  const out = parcels.map((p) => Object.assign({}, p));
+  for (const r of roads) {
+    const m = out.find((p) => (r.parcel && tail(r.parcel) === tail(p.parcel)) || (!p.road && near(r, p) && (!r.parcel || !p.parcel)));
+    if (m) { m.road = m.road || r.road; m.bldg = m.bldg || r.bldg; if (!m.parcel) m.parcel = r.parcel; }
+    else out.push(Object.assign({}, r));
+  }
+  // 도로명 검색이었으면 도로명 결과를 앞에
+  return roads.length ? out.sort((a, b) => (b.road ? 1 : 0) - (a.road ? 1 : 0)) : out;
 };

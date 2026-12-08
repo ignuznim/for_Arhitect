@@ -446,3 +446,12 @@ body.tab-model main { flex: 1; min-height: 0; max-width: none; padding: 0; }
   .m3 { grid-template-columns: 1fr; grid-template-rows: auto 70vh; }
   .m3-panel { border-right: 0; border-bottom: 1px solid var(--line); max-height: none; }
 }
+
+/* 주소 검색 결과 */
+.addr-drop { list-style: none; margin: 4px 0 0; padding: 0; border: 1px solid var(--line-2); background: var(--surface); max-height: 320px; overflow-y: auto; }
+.addr-drop li { padding: 7px 10px; border-bottom: 1px solid var(--line); cursor: pointer; line-height: 1.45; }
+.addr-drop li:last-child { border-bottom: 0; }
+.addr-drop li:hover { background: var(--hover); }
+.addr-drop li.on { background: var(--accent-bg); box-shadow: inset 2px 0 0 var(--accent); }
+.addr-drop li div + div { color: var(--ink-2); font-size: 12px; }
+.addr-drop .tag { display: inline-block; width: 40px; text-align: center; margin-right: 8px; }
