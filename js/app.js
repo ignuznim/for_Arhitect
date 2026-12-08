@@ -85,8 +85,10 @@
     $('#pageTitle').textContent = state.tab === 'report' ? '법규 검토 보고서' : nav ? nav.textContent.replace(nav.querySelector('i').textContent, '') : '';
     $('#ctx').innerHTML = contextBar(p);
     const view = $('#view');
-    const fn = { project: viewProject, site: viewSite, review: viewReview, report: viewReport, schedule: viewSchedule, checklist: viewChecklist, records: viewRecords, lawdb: viewLawDB, settings: viewSettings }[state.tab];
+    const fn = { project: viewProject, site: viewSite, model: viewModel, review: viewReview, report: viewReport, schedule: viewSchedule, checklist: viewChecklist, records: viewRecords, lawdb: viewLawDB, settings: viewSettings }[state.tab];
     view.innerHTML = fn(p);
+    document.body.classList.toggle('tab-model', state.tab === 'model');
+    if (state.tab === 'model') mountModel(p); else if (AP.Site3D) AP.Site3D.unmount();
     document.body.classList.toggle('report-mode', state.tab === 'report');
   }
 
@@ -98,6 +100,19 @@
     return item('주소', esc(s.address || ''), 'wide') + item('지자체', esc(place)) + item('용도지역', esc(z ? z.name : ''))
       + item('대지면적', s.siteArea ? `${fmt(AP.num(s.siteArea))} ㎡` : '', 'num')
       + item('법규 기준일', `${esc(AP.Law.baseDate(p))} <small>${p.law.mode === 'fixed' ? '고정' : '최신'}</small>`, 'num');
+  }
+
+  /* 대지 3D 모형 (js/model/site3d.js — 처음 열 때 불러옴) */
+  function viewModel() {
+    return '<div id="m3root" class="m3"><p class="muted" style="padding:16px">3D 모형을 불러오는 중…</p></div>';
+  }
+  let modelLoading = null;
+  function mountModel(p) {
+    const go = () => { const el = $('#m3root'); if (el && state.tab === 'model') AP.Site3D.mount(el, current(), { toast }); };
+    if (AP.Site3D) return go();
+    modelLoading = modelLoading || import(new URL('js/model/site3d.js', document.baseURI).href);
+    modelLoading.then(go).catch((err) => { modelLoading = null; const el = $('#m3root'); if (el) el.innerHTML = `<p class="muted" style="padding:16px">3D 모형을 불러오지 못했습니다: ${esc(err.message)}</p>`; });
+    void p;
   }
 
   /* 0. 프로젝트 · 법규 기준 */
@@ -981,6 +996,7 @@
       const parsed = AP.parseLandUse(d.landUse.map((u) => u.name));
       Object.assign(p.site, {
         address: a.road || a.title || p.site.address, jibun: a.parcel || d.jibun, pnu: d.pnu,
+        lon: a.x ? +a.x : p.site.lon, lat: a.y ? +a.y : p.site.lat,
         siteArea: d.area ?? p.site.siteArea, landCategory: d.landCategory || p.site.landCategory,
         landUseRaw: d.landUse, lookupAt: AP.today(),
         zone: parsed.zone || p.site.zone, flags: [...new Set([...p.site.flags, ...parsed.flags])],
