@@ -460,7 +460,7 @@
   }
 
 
-  /* 4. 건축허가 체크리스트 */
+  /* 4. 단계별 체크리스트 */
   function viewChecklist(p) {
     const r = AP.Review.run(p);
     const sched = AP.Schedule.build(p, r);
@@ -469,41 +469,69 @@
     const f = state.ckFilter || 'all';
     const show = (i) => (i.judge ? (f === 'open' ? i.status !== 'done' && i.status !== 'skip' : f === 'required' ? i.judge === 'required' : true) : state.ckShowNA);
     const pct = sm.total ? Math.round(sm.done / sm.total * 100) : 0;
+    const included = ck.stages.filter((x) => x.included);
+    // 기본으로 펼칠 단계: 현재 진행 단계, 없으면 첫 미완료 단계
+    if (!state.ckOpen) {
+      const cur = included.filter((x) => x.current).map((x) => x.id);
+      const first = included.find((x) => x.total && x.done < x.total);
+      state.ckOpen = new Set(cur.length ? cur : first ? [first.id] : []);
+    }
     const judgeBadge = (j) => (j === 'required' ? badge('required') : j === 'check' ? badge('check') : j === 'custom' ? badge('custom') : badge('na'));
+    const row = (i) => `
+          <div class="ck-row s-${i.status} ${i.judge ? '' : 'na'}">
+            <select data-ck="${esc(i.id)}" data-k="status">${AP.CHECK_STATUS.map((x) => `<option value="${x.id}" ${i.status === x.id ? 'selected' : ''}>${x.name}</option>`).join('')}</select>
+            <div class="ck-title"><b>${esc(i.title)}</b>${i.verify ? ' <span class="warn-dot" title="개략 기준 — 원문 확인">⚠</span>' : ''} ${judgeBadge(i.judge)}
+              ${i.basis || i.detail ? `<div class="small muted">${esc(i.basis || '')}${i.basis && i.detail ? ' · ' : ''}${esc(i.detail || '')}</div>` : ''}</div>
+            <input data-ck="${esc(i.id)}" data-k="owner" value="${esc(i.owner)}" placeholder="담당">
+            <input data-ck="${esc(i.id)}" data-k="due" type="date" value="${esc(i.due || i.autoDue)}" class="${i.due ? 'user' : 'auto'}" title="${i.autoDue ? '단계 종료일 연계: ' + i.autoDue : ''}">
+            <input data-ck="${esc(i.id)}" data-k="memo" value="${esc(i.memo)}" placeholder="메모">
+            ${i.custom ? `<button class="x" data-act="ck-del" data-id="${esc(i.id)}" title="삭제">×</button>` : '<span></span>'}
+          </div>`;
+    const stageCard = (sg) => {
+      const open = state.ckOpen.has(sg.id) || state.ckPrint;
+      const list = sg.items.filter(show);
+      const color = (AP.PHASES[sg.phase] || AP.PHASES.custom).color;
+      const done = sg.total && sg.done === sg.total;
+      return `<section class="card ck-stage ${open ? 'open' : ''} ${done ? 'complete' : ''}">
+        <div class="ck-head" data-ck-toggle="${esc(sg.id)}">
+          <i class="dot" style="background:${color}"></i>
+          <b>${esc(sg.name)}</b>
+          ${sg.current ? '<b class="badge cus">진행 기간</b>' : ''}${sg.overdue ? `<b class="badge req">기한 경과 ${sg.overdue}</b>` : ''}${done ? '<b class="badge ok">완료</b>' : ''}
+          <span class="small muted">${sg.start.slice(2)} ~ ${sg.end.slice(2)}</span>
+          <span class="grow"></span>
+          <span class="mini-track"><i style="width:${sg.total ? Math.round(sg.done / sg.total * 100) : 0}%"></i></span>
+          <span class="small">${sg.done}/${sg.total}</span>
+          <span class="caret">${open ? '▾' : '▸'}</span>
+        </div>
+        ${open ? `<div class="ck-body">
+          ${sg.reason && sg.reason !== '기본 절차' ? `<p class="small muted">판정 근거: ${esc(sg.reason)}</p>` : ''}
+          ${list.length ? `<div class="ck-list">${list.map(row).join('')}</div>` : `<p class="muted small">${sg.items.length ? '필터에 맞는 항목이 없습니다.' : '아직 등록된 항목이 없습니다. 아래에서 직접 추가하세요.'}</p>`}
+          <div class="row gap ck-add no-print"><input placeholder="이 단계에 항목 직접 추가" data-ck-new="${esc(sg.id)}" class="grow"><button data-act="ck-add" data-stage="${esc(sg.id)}">추가</button></div>
+        </div>` : ''}
+      </section>`;
+    };
+    const excluded = ck.stages.filter((x) => !x.included && AP.processById(x.id));
     return `
     <section class="card">
-      <h2>건축허가 체크리스트</h2>
-      <p class="muted small">법규 검토 결과(규모·용도·지역지구·필요 심의)에 따라 항목을 자동으로 골랐습니다. 기한은 일정표와 연계되며(회색), 직접 입력하면 그 날짜를 씁니다. ⚠ 표시는 기준이 개략값이니 원문을 확인하세요.</p>
+      <h2>단계별 업무 체크리스트</h2>
+      <p class="muted small">일정표의 단계마다 체크리스트가 붙습니다. 법규 검토 결과(규모·용도·지역지구)에 따라 항목이 자동으로 골라지고, 기한은 각 단계의 종료일과 연계됩니다(회색, 직접 수정 가능). 일정에서 단계를 넣거나 빼면 체크리스트도 함께 바뀝니다. ⚠ 표시는 기준이 개략값이니 원문을 확인하세요.</p>
       <div class="ck-summary">
-        <div class="stat"><span>진행률</span><b>${pct}%</b> <small>${sm.done}/${sm.total} 완료</small></div>
-        <div class="stat"><span>필수 항목</span><b>${sm.requiredDone}/${sm.required}</b></div>
-        <div class="stat"><span>진행중</span><b>${sm.doing}</b></div>
+        <div class="stat"><span>진행률</span><b>${pct}%</b> <small>${sm.done}/${sm.total} 항목</small></div>
+        <div class="stat"><span>완료 단계</span><b>${sm.stagesDone}/${sm.stages}</b></div>
+        <div class="stat"><span>진행중 항목</span><b>${sm.doing}</b></div>
         <div class="stat ${sm.overdue ? 'bad' : ''}"><span>기한 경과</span><b>${sm.overdue}</b></div>
         <div class="grow"></div>
         <div class="seg">${[['all', '전체'], ['open', '미완료'], ['required', '필요 항목']].map(([k, n]) => `<button class="${f === k ? 'on' : ''}" data-act="ck-filter" data-f="${k}">${n}</button>`).join('')}</div>
-        <label class="chk small"><input type="checkbox" data-act-chk="ck-na" ${state.ckShowNA ? 'checked' : ''}> 해당 없음 항목 보기</label>
-        <button data-act="ck-csv">CSV</button><button data-act="print">인쇄</button>
+        <label class="chk small"><input type="checkbox" data-act-chk="ck-na" ${state.ckShowNA ? 'checked' : ''}> 해당 없음 보기</label>
+        <button data-act="ck-expand">모두 펼치기</button><button data-act="ck-collapse">모두 접기</button>
+        <button data-act="ck-csv">CSV</button><button data-act="ck-print">인쇄</button>
       </div>
       <div class="bar-track"><i style="width:${pct}%"></i></div>
     </section>
-    ${AP.CHECK_CATS.map((cat) => {
-      const list = ck.items.filter((i) => i.cat === cat.id && show(i));
-      const all = ck.items.filter((i) => i.cat === cat.id && i.judge && i.status !== 'skip');
-      return `<section class="card ck-cat">
-        <h3>${esc(cat.name)} <span class="muted small">${all.filter((i) => i.status === 'done').length}/${all.length}</span></h3>
-        ${list.length ? `<div class="ck-list">${list.map((i) => `
-          <div class="ck-row s-${i.status} ${i.judge ? '' : 'na'}">
-            <select data-ck="${esc(i.id)}" data-k="status">${AP.CHECK_STATUS.map((s) => `<option value="${s.id}" ${i.status === s.id ? 'selected' : ''}>${s.name}</option>`).join('')}</select>
-            <div class="ck-title"><b>${esc(i.title)}</b>${i.verify ? ' <span class="warn-dot" title="개략 기준 — 원문 확인">⚠</span>' : ''} ${judgeBadge(i.judge)}
-              <div class="small muted">${esc(i.basis || '')}${i.detail ? ' · ' + esc(i.detail) : ''}</div></div>
-            <input data-ck="${esc(i.id)}" data-k="owner" value="${esc(i.owner)}" placeholder="담당">
-            <input data-ck="${esc(i.id)}" data-k="due" type="date" value="${esc(i.due || i.autoDue)}" class="${i.due ? 'user' : 'auto'}" title="${i.autoDue ? '일정 연계: ' + i.autoDue : ''}">
-            <input data-ck="${esc(i.id)}" data-k="memo" value="${esc(i.memo)}" placeholder="메모">
-            ${i.custom ? `<button class="x" data-act="ck-del" data-id="${esc(i.id)}" title="삭제">×</button>` : '<span></span>'}
-          </div>`).join('')}</div>` : '<p class="muted small">표시할 항목이 없습니다.</p>'}
-        <div class="row gap ck-add no-print"><input placeholder="항목 직접 추가" data-ck-new="${cat.id}" class="grow"><button data-act="ck-add" data-cat="${cat.id}">추가</button></div>
-      </section>`;
-    }).join('')}`;
+    ${included.map(stageCard).join('')}
+    ${excluded.length ? `<section class="card no-print"><h3>일정에 없는 단계</h3>
+      <p class="muted small">법규 검토상 해당 없음·검토 필요로 판정되어 일정에서 빠진 단계입니다. 필요하면 일정에 넣으세요. 체크리스트도 함께 생깁니다.</p>
+      <div class="chips-row">${excluded.map((x) => `<button class="ghost" data-act="ck-include" data-id="${esc(x.id)}">＋ ${esc(x.name)} ${x.status === 'check' ? '<b class="badge chk">검토</b>' : ''}</button>`).join('')}</div></section>` : ''}`;
   }
 
   /* 법규 DB */
@@ -599,7 +627,7 @@
   function onChange(e) {
     const t = e.target;
     const p = current();
-    if (t.id === 'projectSelect') { state.projectId = t.value; state.addrResults = []; state.msg = ''; return render(); }
+    if (t.id === 'projectSelect') { state.ckOpen = null; state.projectId = t.value; state.addrResults = []; state.msg = ''; return render(); }
     if (t.dataset.bind) {
       let v = t.type === 'checkbox' ? t.checked : t.value;
       if (t.dataset.auto != null && (v === '' || (t.dataset.auto !== '' && Number(v) === Number(t.dataset.auto)))) v = '';
@@ -654,6 +682,13 @@
   }
 
   async function onClick(e) {
+    const tg = e.target.closest('[data-ck-toggle]');
+    if (tg) {
+      const id = tg.dataset.ckToggle;
+      state.ckOpen = state.ckOpen || new Set();
+      if (state.ckOpen.has(id)) state.ckOpen.delete(id); else state.ckOpen.add(id);
+      return render();
+    }
     const b = e.target.closest('button, [data-tab-go]');
     if (!b) return;
     if (b.dataset.tab) { state.tab = b.dataset.tab; return render(); }
@@ -676,11 +711,15 @@
       case 'ck-filter': state.ckFilter = b.dataset.f; render(); break;
       case 'ck-csv': { const r = AP.Review.run(p); download(`${p.name}_허가체크리스트.csv`, AP.Checklist.toCSV(AP.Checklist.build(p, r, AP.Schedule.build(p, r))), 'text/csv'); break; }
       case 'ck-add': {
-        const el = document.querySelector(`[data-ck-new="${b.dataset.cat}"]`);
+        const el = document.querySelector(`[data-ck-new="${b.dataset.stage}"]`);
         if (!el.value.trim()) return toast('항목 이름을 입력하세요.');
-        AP.Checklist.state(p).custom.push({ id: 'cu_' + AP.uid(), cat: b.dataset.cat, title: el.value.trim() });
+        AP.Checklist.state(p).custom.push({ id: 'cu_' + AP.uid(), stage: b.dataset.stage, title: el.value.trim() });
         save(p); render(); break;
       }
+      case 'ck-expand': { const r = AP.Review.run(p); state.ckOpen = new Set(AP.Schedule.build(p, r).tasks.map((t) => t.id)); render(); break; }
+      case 'ck-collapse': state.ckOpen = new Set(); render(); break;
+      case 'ck-print': state.ckPrint = true; render(); setTimeout(() => { window.print(); state.ckPrint = false; render(); }, 50); break;
+      case 'ck-include': (p.schedule.overrides[b.dataset.id] = p.schedule.overrides[b.dataset.id] || {}).include = true; save(p); state.ckOpen.add(b.dataset.id); toast('일정에 넣었습니다.'); render(); break;
       case 'ck-del': { const st = AP.Checklist.state(p); st.custom = st.custom.filter((x) => x.id !== b.dataset.id); delete st.items[b.dataset.id]; save(p); render(); break; }
       case 'reset-field': setPath(p, b.dataset.path, ''); save(p); render(); break;
       case 'add-use': p.plan.uses.push({ use: '', area: '' }); save(p); render(); break;
