@@ -14,6 +14,8 @@ const fmt = (n, d = 1) => (n == null || !isFinite(n) ? '-' : Number(n).toLocaleS
 const hhmm = (t) => { const mm = Math.round(t * 60); return `${String(Math.floor(mm / 60)).padStart(2, '0')}:${String(mm % 60).padStart(2, '0')}`; };
 
 let S = null;
+const DEM_HALF = 720;            // 공개 표고는 최대 모형 범위(반경 600m)+여유만큼 한 번에 받는다
+const VW_PAGE = 'https://www.vworld.kr/dtmk/dtmk_ntads_s001.do';
 
 function settings(p) {
   p.model = p.model || {};
@@ -30,6 +32,8 @@ function settings(p) {
   if (m.shadow == null) m.shadow = true;
   if (m.useColor == null) m.useColor = true;
   m.exag = m.exag || 1;
+  m.terrainSrc = m.terrainSrc || 'auto';
+  m.cint = m.cint || 5;
   for (const c of M3.CATS) if (m.layers[c.id] == null) m.layers[c.id] = c.on;
   for (const u of M3.USES) m.uses[u.id] = Object.assign({ on: true, fh: u.fh }, m.uses[u.id]);
   return m;
@@ -89,14 +93,31 @@ export async function mount(root, p, ui) {
   root.addEventListener('change', onChange);
   root.addEventListener('input', onInput);
   root.addEventListener('click', onClick);
+  const view = root.querySelector('.m3-view');
+  root.addEventListener('dragover', (e) => { if ([...e.dataTransfer.types].includes('Files')) { e.preventDefault(); view.classList.add('m3-drop'); } });
+  root.addEventListener('dragleave', (e) => { if (!root.contains(e.relatedTarget)) view.classList.remove('m3-drop'); });
+  root.addEventListener('drop', (e) => {
+    e.preventDefault(); view.classList.remove('m3-drop');
+    const files = [...e.dataTransfer.files].filter((f) => /\.(dxf|zip)$/i.test(f.name));
+    if (files.length) openDXF(files); else { S.msg = 'DXF 또는 ZIP 파일만 넣을 수 있습니다.'; panel(); }
+  });
   if (S.pid !== p.id) {
-    S.pid = p.id; S.raw = null; S.msg = '';
+    S.pid = p.id; S.raw = null; S.msg = ''; S.warn = '';
     panel();
-    try { S.raw = await M3.load(p.id); } catch (e) { S.raw = null; }
+    try { S.raw = normalize(await M3.load(p.id), m); } catch (e) { S.raw = null; }
     if (S.p !== p) return;
     rebuild(true);
+    if (!S.raw || (!S.raw.dem && !(S.raw.dxf || []).length)) autoLoad(true);
   } else { panel(); resize(); }
-  void m;
+}
+
+/* 이전 형식 데이터 정리: 경위도 원점 보장, 투영좌표로 저장된 브이월드 자료는 버림 */
+function normalize(raw, m) {
+  if (!raw) return null;
+  if (!raw.lonlat && raw.center) raw.lonlat = AP.Proj.inverse(raw.center[0], raw.center[1], raw.crs || m.crs);
+  if (raw.vw && raw.vw.buildings && raw.vw.buildings.length && Math.abs(raw.vw.buildings[0].ring[0][0]) > 180) raw.vw = null;
+  delete raw.center;
+  return raw.lonlat ? raw : null;
 }
 
 export function unmount() {
@@ -140,7 +161,8 @@ function rebuild(resetView) {
   S.shadowState = null;
   const R = m.radius;
   const raw = S.raw;
-  const has = raw && ((raw.dxf && raw.dxf.length) || raw.vw);
+  const has = raw && raw.lonlat && ((raw.dxf && raw.dxf.length) || raw.vw || raw.dem);
+  S.c0 = has ? M3.center(raw, m.crs) : [0, 0];
   S.data = has ? M3.prepare(raw, m) : null;
   S.terr = S.data ? M3.terrain(S.data, R) : { flat: true, zMin: 0, zMax: 0, height: () => 0 };
   const T = S.terr, e = m.exag;
@@ -167,10 +189,18 @@ function rebuild(resetView) {
     const inside = (x, y) => Math.abs(x) <= R && Math.abs(y) <= R;
     // 등고선
     const cpos = [];
-    for (const c of D.contours) for (let i = 1; i < c.length; i++) {
-      const a = c[i - 1], b = c[i];
-      if (!inside(a[0], a[1]) || !inside(b[0], b[1])) continue;
-      cpos.push(a[0], a[1], Z(a[2]) + 0.05, b[0], b[1], Z(b[2]) + 0.05);
+    if (D.terrainSrc === 'dem' && !T.flat) {
+      // 공개 표고: 높이 격자에서 등고선 생성
+      const g = M3.contoursFromGrid(T, +m.cint || 5);
+      for (let i = 0; i < g.length; i += 3) cpos.push(g[i], g[i + 1], Z(g[i + 2]) + 0.05 * e);
+      const lv = new Set(); for (let i = 2; i < g.length; i += 6) lv.add(g[i]); S.cCount = lv.size;   // 등고선 단 수
+    } else {
+      for (const c of D.contours) for (let i = 1; i < c.length; i++) {
+        const a = c[i - 1], b = c[i];
+        if (!inside(a[0], a[1]) || !inside(b[0], b[1])) continue;
+        cpos.push(a[0], a[1], Z(a[2]) + 0.05, b[0], b[1], Z(b[2]) + 0.05);
+      }
+      S.cCount = D.contours.length;
     }
     lines('contour', cpos);
     // 표고점
@@ -208,7 +238,8 @@ function rebuild(resetView) {
   const empty = S.root && S.root.querySelector('.m3-empty');
   if (empty) {
     empty.hidden = !!S.data;
-    empty.innerHTML = '<b>모형 데이터가 없습니다</b><br>왼쪽에서 수치지형도(DXF)를 열거나 브이월드 주변 건물을 불러오세요.';
+    empty.innerHTML = S.busy ? '<b>지형과 주변 건물을 불러오는 중…</b>'
+      : '<b>모형 데이터가 없습니다</b><br>1번 탭에서 주소를 조회한 뒤 [지형·주변 건물 자동 불러오기]를 누르거나,<br>수치지형도 DXF·ZIP 파일을 이 화면에 끌어다 놓으세요.';
   }
   draw();
 }
@@ -238,7 +269,7 @@ function lines(cat, pos) {
   group(cat).add(new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: M3.catById(cat).color })));
 }
 
-const bKey = (ring) => { const c = M3.centroid(ring); return `${Math.round(c[0] + S.raw.center[0])},${Math.round(c[1] + S.raw.center[1])}`; };
+const bKey = (ring) => { const c = M3.centroid(ring); return `${Math.round(c[0] + S.c0[0])},${Math.round(c[1] + S.c0[1])}`; };
 
 function bInfo(b) {
   const m = S.p.model;
@@ -310,7 +341,6 @@ function visibility() {
 /* ── 해 · 그림자 ───────────────────────────────── */
 function lonlat() {
   if (S.raw && S.raw.lonlat) return S.raw.lonlat;
-  if (S.raw && S.raw.center) return AP.Proj.inverse(S.raw.center[0], S.raw.center[1], S.p.model.crs);
   if (S.p.site.lon && S.p.site.lat) return [+S.p.site.lon, +S.p.site.lat];
   return [126.978, 37.5665];
 }
@@ -399,48 +429,93 @@ function infoBox() {
 /* ── 데이터 불러오기 ───────────────────────────── */
 async function openDXF(files) {
   const p = S.p, m = p.model;
-  S.busy = true; S.msg = '수치지형도 읽는 중…'; panel();
+  S.busy = true; S.msg = '수치지형도 읽는 중…'; S.warn = ''; panel();
   try {
-    const raw = S.raw || { dxf: [] };
-    raw.dxf = raw.dxf || [];
-    let site = null;
-    try { site = await M3.sitePoint(p); } catch (e) { site = null; }
+    // ZIP(브이월드 내려받기 파일)은 안의 DXF를 꺼냄
+    const docs = [];
     for (const f of files) {
-      const parsed = AP.DXF.parse(AP.DXF.decode(await f.arrayBuffer()));
+      const buf = await f.arrayBuffer();
+      if (/\.zip$/i.test(f.name)) {
+        const inner = await M3.unzip(buf);
+        if (!inner.length) throw new Error(`${f.name}: ZIP 안에 DXF가 없습니다.`);
+        docs.push(...inner);
+      } else docs.push({ name: f.name, data: buf });
+    }
+    const raw = S.raw || {};
+    raw.dxf = raw.dxf || [];
+    let site = raw.lonlat || null;
+    if (!site) { try { site = await M3.sitePoint(p); } catch (e) { site = null; } }
+    for (const f of docs) {
+      const parsed = AP.DXF.parse(AP.DXF.decode(f.data));
       if (!parsed.ents.length) throw new Error(`${f.name}: 읽을 수 있는 요소가 없습니다.`);
-      // 범위
       let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
       for (const e of parsed.ents) for (let i = 0; i < e.p.length; i += 3) { const x = e.p[i], y = e.p[i + 1]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
-      if (!raw.center) {
-        let center = null;
+      if (!raw.dxf.length) {
+        // 첫 도면: 대상지가 도면 안에 들어오는 좌표계 찾기
+        let hit = false;
         if (site) {
-          // 대상지가 도면 안에 들어오는 좌표계 찾기
           const order = [m.crs, ...Object.keys(AP.Proj.CRS).filter((c) => c !== m.crs)];
           for (const c of order) {
             const [x, y] = AP.Proj.forward(site[0], site[1], c);
-            if (x >= x0 && x <= x1 && y >= y0 && y <= y1) { m.crs = c; center = [x, y]; break; }
+            if (x >= x0 - 200 && x <= x1 + 200 && y >= y0 - 200 && y <= y1 + 200) { m.crs = c; hit = true; break; }
           }
-          if (!center) S.warn = '대상지 위치가 수치지형도 범위 밖입니다. 도면 중심을 원점으로 씁니다. 도엽과 좌표계를 확인하세요.';
+          if (!hit) S.warn = `${f.name}: 대상지가 이 도면 범위 밖입니다. 도엽번호와 좌표계를 확인하세요.`;
+        } else {
+          m.crs = AP.Proj.guess((x0 + x1) / 2, (y0 + y1) / 2);
+          site = AP.Proj.inverse((x0 + x1) / 2, (y0 + y1) / 2, m.crs);
         }
-        if (!center) { center = [(x0 + x1) / 2, (y0 + y1) / 2]; if (!site) m.crs = AP.Proj.guess(center[0], center[1]); }
-        raw.center = center;
-        raw.lonlat = site && !S.warn ? site : AP.Proj.inverse(center[0], center[1], m.crs);
+        raw.lonlat = raw.lonlat || site;
       }
       // 저장 용량을 줄이려고 대상지 반경 1.5km 밖 요소는 버림
-      const [cx, cy] = raw.center, K = 1500;
+      const [cx, cy] = M3.center(raw, m.crs), K = 1500;
       parsed.ents = parsed.ents.filter((e) => { for (let i = 0; i < e.p.length; i += 3) if (Math.abs(e.p[i] - cx) < K && Math.abs(e.p[i + 1] - cy) < K) return true; return false; });
+      if (!parsed.ents.length) { S.warn = `${f.name}: 대상지 1.5km 안에 요소가 없어 건너뛰었습니다.`; continue; }
       const layers = {}; for (const e of parsed.ents) layers[e.l] = (layers[e.l] || 0) + 1;
+      raw.dxf = raw.dxf.filter((d) => d.name !== f.name);
       raw.dxf.push({ name: f.name, layers, ents: parsed.ents });
     }
     raw.crs = m.crs;
     S.raw = raw;
     await M3.store(p.id, raw);
     AP.Store.saveProject(p);
-    S.msg = `수치지형도 ${files.length}개를 불러왔습니다.`;
+    S.msg = `수치지형도 ${docs.length}개를 불러왔습니다.`;
+    S.busy = false;
     rebuild(true);
   } catch (err) { S.msg = '불러오기 실패: ' + err.message; }
   S.busy = false; panel();
 }
+
+/* 공개 표고 + 브이월드(인증키가 있을 때)를 한 번에 */
+async function autoLoad(silent) {
+  const p = S.p;
+  if (S.busy) return;
+  let ll = S.raw && S.raw.lonlat;
+  if (!ll) { try { ll = await M3.sitePoint(p); } catch (e) { ll = null; } }
+  if (!ll) { if (!silent) { S.msg = '대상지 위치를 알 수 없습니다. 1번 탭에서 주소를 조회하세요.'; panel(); } return; }
+  if (S.p !== p) return;
+  S.busy = true; S.msg = '공개 표고로 지형을 만드는 중…'; panel(); rebuildEmpty();
+  const raw = S.raw || {};
+  raw.lonlat = raw.lonlat || ll;
+  const notes = [];
+  try {
+    raw.dem = await M3.fetchDEM(raw.lonlat, DEM_HALF);
+    notes.push(`지형 표고점 ${fmt(raw.dem.pts.length / 3, 0)}개`);
+  } catch (err) { notes.push('지형 실패: ' + err.message); }
+  if (AP.VWorld.key()) {
+    S.msg = '브이월드에서 주변 건물·지적을 불러오는 중…'; panel();
+    try {
+      raw.vw = await M3.fetchVWorld(raw.lonlat, Math.max(p.model.radius, 300) + 100, p.site.pnu);
+      notes.push(`건물 ${raw.vw.buildings.length}동 · 필지 ${raw.vw.parcels.length}개`);
+    } catch (err) { notes.push('브이월드 실패: ' + err.message); }
+  } else notes.push('브이월드 인증키가 없어 주변 건물은 건너뜀(설정 탭)');
+  if (S.p !== p) { S.busy = false; return; }
+  S.raw = raw;
+  try { await M3.store(p.id, raw); } catch (e) { /* 저장 실패는 화면 표시에 영향 없음 */ }
+  S.msg = '불러옴: ' + notes.join(' · ');
+  S.busy = false;
+  rebuild(true);
+}
+function rebuildEmpty() { const el = S.root && S.root.querySelector('.m3-empty'); if (el && !S.data) { el.hidden = false; el.innerHTML = '<b>지형과 주변 건물을 불러오는 중…</b>'; } }
 
 async function loadVWorld() {
   const p = S.p, m = p.model;
@@ -450,9 +525,9 @@ async function loadVWorld() {
     let ll = S.raw && S.raw.lonlat;
     if (!ll) ll = await M3.sitePoint(p);
     if (!ll) throw new Error('대상지 위치를 알 수 없습니다. 1번 탭에서 주소를 조회하세요.');
-    const vw = await M3.fetchVWorld(ll, Math.max(m.radius, 300) + 100, m.crs, p.site.pnu);
-    const raw = S.raw || { dxf: [] };
-    if (!raw.center) { raw.center = vw.center; raw.lonlat = ll; raw.crs = m.crs; }
+    const vw = await M3.fetchVWorld(ll, Math.max(m.radius, 300) + 100, p.site.pnu);
+    const raw = S.raw || {};
+    raw.lonlat = raw.lonlat || ll;
     raw.vw = vw;
     S.raw = raw;
     await M3.store(p.id, raw);
@@ -480,7 +555,7 @@ function exportOBJ() {
     c.name = (o.parent && o.parent.name) || o.name;
     tmp.add(c);
   });
-  const m = S.p.model, [cx, cy] = S.raw ? S.raw.center : [0, 0];
+  const m = S.p.model, [cx, cy] = S.c0 || [0, 0];
   const head = `# ARCH-REVIEW 대지 3D 모형\n# 단위 m, Z축 위쪽\n# 원점 = ${AP.Proj.CRS[m.crs].name} X ${cx.toFixed(3)} Y ${cy.toFixed(3)}, 표고 ${fmt(S.base, 2)} m\n# 지형 높이 과장 ${m.exag}배\n`;
   download(`${S.p.name}_대지모형.obj`, head + new OBJExporter().parse(tmp), 'text/plain');
 }
@@ -497,7 +572,7 @@ function panel() {
   if (!el) return;
   const m = S.p.model, raw = S.raw, D = S.data;
   const count = {
-    terrain: S.terr && !S.terr.flat ? S.terr.points : 0, contour: D ? D.contours.length : 0, spot: D ? D.spots.length : 0,
+    terrain: S.terr && !S.terr.flat ? S.terr.points : 0, contour: D ? S.cCount || 0 : 0, spot: D ? D.spots.length : 0,
     building: D ? D.buildings.length : 0, vbuilding: D ? D.vbuildings.length : 0, parcel: D ? D.parcels.length : 0, site: D && D.parcels.some((x) => x.site) ? 1 : 0,
   };
   if (D) for (const [k, v] of Object.entries(D.lines)) if (v.length) count[k] = (count[k] || 0) + v.length;
@@ -508,23 +583,40 @@ function panel() {
   const shownCats = M3.CATS.filter((c) => c.id !== 'ignore' && (c.id === 'terrain' || c.id === 'site' || count[c.id]));
   const presets = [['동지', '12-22'], ['춘분', '03-20'], ['하지', '06-21'], ['추분', '09-23']];
   const yr = (m.date || AP.today()).slice(0, 4);
+  const ll = (raw && raw.lonlat) || (S.p.site.lon && S.p.site.lat ? [+S.p.site.lon, +S.p.site.lat] : null);
 
   el.innerHTML = `
     <section>
       <h3>데이터</h3>
-      <div class="m3-grid2">
-        <label class="fld"><span>좌표계</span><select data-m3="crs">${Object.entries(AP.Proj.CRS).map(([k, v]) => `<option value="${k}" ${m.crs === k ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</select></label>
-        <label class="fld"><span>모형 범위</span><select data-m3="radius">${[150, 250, 400, 600].map((r) => `<option value="${r}" ${+m.radius === r ? 'selected' : ''}>반경 ${r}m (${r * 2}m 사방)</option>`).join('')}</select></label>
-      </div>
       <div class="m3-btns">
-        <label class="btn ${S.busy ? 'disabled' : ''}">수치지형도 DXF 열기<input type="file" accept=".dxf" multiple data-m3="dxf" hidden></label>
-        <button data-m3a="vworld" ${S.busy ? 'disabled' : ''}>브이월드 주변 건물·지적</button>
+        <button class="primary" data-m3a="auto" ${S.busy ? 'disabled' : ''}>지형·주변 건물 자동 불러오기</button>
       </div>
-      <p class="small muted">${raw && raw.dxf && raw.dxf.length ? `DXF ${raw.dxf.map((f) => esc(f.name)).join(', ')}` : '수치지형도 DXF 없음'}${raw && raw.vw ? ` · 브이월드 ${raw.vw.at.slice(0, 10)}` : ''}</p>
+      <div class="m3-grid2">
+        <label class="fld"><span>모형 범위</span><select data-m3="radius">${[150, 250, 400, 600].map((r) => `<option value="${r}" ${+m.radius === r ? 'selected' : ''}>반경 ${r}m (${r * 2}m 사방)</option>`).join('')}</select></label>
+        <label class="fld"><span>지형 기준</span><select data-m3="terrainSrc">${[['auto', '자동(수치지형도 우선)'], ['dem', '공개 표고'], ['dxf', '수치지형도']].map(([k, n]) => `<option value="${k}" ${m.terrainSrc === k ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+        <label class="fld"><span>등고선 간격(공개 표고)</span><select data-m3="cint">${[1, 2, 5, 10].map((x) => `<option value="${x}" ${+m.cint === x ? 'selected' : ''}>${x} m</option>`).join('')}</select></label>
+        <label class="fld"><span>좌표계(수치지형도)</span><select data-m3="crs">${Object.entries(AP.Proj.CRS).map(([k, v]) => `<option value="${k}" ${m.crs === k ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</select></label>
+      </div>
+      <table class="tbl small m3-src"><tbody>
+        <tr><th>지형</th><td>${D && D.terrainSrc === 'dxf' ? '수치지형도 등고선' : D && D.terrainSrc === 'dem' ? '공개 표고(약 30m 격자, 개략)' : '<span class="muted">없음</span>'}</td></tr>
+        <tr><th>주변 건물</th><td>${raw && raw.vw ? `브이월드 ${raw.vw.at.slice(0, 10)}` : '<span class="muted">없음</span>'} <button class="ghost small" data-m3a="vworld" ${S.busy ? 'disabled' : ''}>다시</button></td></tr>
+        <tr><th>수치지형도</th><td>${raw && raw.dxf && raw.dxf.length ? raw.dxf.map((f) => esc(f.name)).join(', ') : '<span class="muted">없음</span>'}</td></tr>
+      </tbody></table>
       ${S.msg ? `<p class="small m3-msg">${esc(S.msg)}</p>` : ''}
       ${S.warn ? `<p class="small m3-warn">${esc(S.warn)}</p>` : ''}
       ${D && D.warnings.length ? D.warnings.map((w) => `<p class="small m3-warn">${esc(w)}</p>`).join('') : ''}
       ${raw ? '<button class="ghost small danger" data-m3a="clear">모형 데이터 지우기</button>' : ''}
+    </section>
+
+    <section>
+      <h3>정밀 지형 · 수치지형도</h3>
+      ${ll ? `<p class="small">대상지 도엽번호(1:5,000) <span class="muted">— 참고용, 내려받기 화면에서 확인</span></p>
+      <div class="m3-sheets">${M3.sheetsFor(ll, +m.radius).map((c) => `<code data-m3a="copy" data-v="${c}" title="눌러서 복사">${c}</code>`).join('')}</div>` : '<p class="small muted">주소를 조회하면 도엽번호를 알려드립니다.</p>'}
+      <ol class="small m3-steps">
+        <li><a href="${VW_PAGE}" target="_blank" rel="noopener">브이월드 수치지형도 내려받기</a>에서 로그인 후 위 도엽의 <b>1:5,000 수치지형도(DXF)</b>를 신청·내려받기</li>
+        <li>받은 ZIP 또는 DXF를 오른쪽 모형 화면에 끌어다 놓기</li>
+      </ol>
+      <label class="btn small ${S.busy ? 'disabled' : ''}">파일 선택(DXF·ZIP)<input type="file" accept=".dxf,.zip" multiple data-m3="dxf" hidden></label>
     </section>
 
     <section>
@@ -574,7 +666,8 @@ function panel() {
         <button data-m3a="obj" ${S.data ? '' : 'disabled'}>OBJ 내보내기</button>
       </div>
       <p class="small muted">OBJ는 보이는 레이어만 m 단위·Z축 위쪽으로 저장합니다(라이노·스케치업에서 열기).</p>
-    </section>`;
+    </section>
+    <p class="small muted m3-credit">표고: AWS Terrain Tiles(SRTM 등 공개 자료) · 건물·지적: 브이월드</p>`;
   sunText();
 }
 
@@ -600,14 +693,15 @@ function onChange(e) {
     case 'defFloors': m.defFloors = Math.max(1, Math.round(+t.value || 1)); rebuild(); break;
     case 'useColor': m.useColor = t.checked; rebuild(); break;
     case 'lmap': m.layerMap[t.dataset.id] = t.value; rebuild(); break;
-    case 'radius': m.radius = +t.value; rebuild(true); break;
+    case 'radius':
+      m.radius = +t.value; rebuild(true);
+      if (S.raw && S.raw.vw && S.raw.vw.radius < m.radius + 50 && AP.VWorld.key()) loadVWorld();
+      break;
+    case 'terrainSrc': m.terrainSrc = t.value; rebuild(true); break;
+    case 'cint': m.cint = +t.value; rebuild(); break;
     case 'exag': m.exag = +t.value; rebuild(true); break;
     case 'crs':
-      m.crs = t.value;
-      if (S.raw && S.raw.lonlat && !(S.raw.dxf && S.raw.dxf.length)) S.raw.center = AP.Proj.forward(S.raw.lonlat[0], S.raw.lonlat[1], m.crs);
-      if (S.raw && S.raw.vw) { S.raw.vw = null; S.msg = '좌표계를 바꿔 브이월드 데이터를 지웠습니다. 다시 불러오세요.'; }
-      if (S.raw) M3.store(S.p.id, S.raw);
-      rebuild(true); break;
+      m.crs = t.value; rebuild(true); break;
     case 'date': if (t.value) { m.date = t.value; setupSun(); panel(); draw(); } break;
     case 'shadow': m.shadow = t.checked; setupSun(); draw(); break;
     case 'b-floors': case 'b-use': {
@@ -626,6 +720,10 @@ function onClick(e) {
   const m = S.p.model;
   switch (b.dataset.m3a) {
     case 'vworld': loadVWorld(); break;
+    case 'auto': autoLoad(false); break;
+    case 'copy':
+      if (navigator.clipboard) navigator.clipboard.writeText(b.dataset.v).catch(() => {});
+      S.msg = `도엽번호 ${b.dataset.v} 복사`; panel(); break;
     case 'clear':
       if (!confirm('이 프로젝트의 3D 모형 데이터(수치지형도·브이월드)를 지울까요? 화면 설정은 남습니다.')) return;
       M3.remove(S.p.id); S.raw = null; S.msg = ''; S.warn = ''; rebuild(true); break;

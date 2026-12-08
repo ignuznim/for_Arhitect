@@ -126,11 +126,17 @@ AP.M3 = (() => {
   };
   const num = (v) => { const n = parseFloat(String(v ?? '').replace(/[^\d.\-]/g, '')); return isFinite(n) ? n : null; };
 
-  async function fetchVWorld(centerLonLat, radius, crs, sitePnu) {
-    const [x0, y0] = AP.Proj.forward(centerLonLat[0], centerLonLat[1], crs);
-    const sw = AP.Proj.inverse(x0 - radius, y0 - radius, crs), ne = AP.Proj.inverse(x0 + radius, y0 + radius, crs);
-    const bbox = [sw[0], sw[1], ne[0], ne[1]];
-    const proj = (ring) => ring.map(([lo, la]) => AP.Proj.forward(lo, la, crs));
+  /* 경위도 중심에서 사방 half(m) 범위의 경위도 상자 */
+  function llBox(ll, half) {
+    const [x0, y0] = AP.Proj.forward(ll[0], ll[1], '5186');
+    const sw = AP.Proj.inverse(x0 - half, y0 - half, '5186'), ne = AP.Proj.inverse(x0 + half, y0 + half, '5186');
+    return [sw[0], sw[1], ne[0], ne[1]];
+  }
+
+  /* 브이월드 주변 건물·지적 — 좌표는 경위도로 보관하고 그릴 때 좌표계로 변환 */
+  async function fetchVWorld(centerLonLat, radius, sitePnu) {
+    const bbox = llBox(centerLonLat, radius);
+    const proj = (ring) => ring.map(([lo, la]) => [lo, la]);
     const [bf, pf] = await Promise.all([vwLayer('LT_C_SPBD', bbox), vwLayer('LP_PA_CBND_BUBUN', bbox).catch(() => [])]);
     const buildings = [];
     for (const f of bf) {
@@ -145,7 +151,54 @@ AP.M3 = (() => {
       const pr = f.properties || {};
       for (const ring of ringsOf(f.geometry)) parcels.push({ ring: proj(ring), pnu: pr.pnu || '', site: !!sitePnu && pr.pnu === sitePnu });
     }
-    return { buildings, parcels, at: new Date().toISOString(), center: [x0, y0], radius };
+    return { buildings, parcels, at: new Date().toISOString(), radius };
+  }
+
+  /* ── 공개 수치표고(AWS Terrain Tiles, terrarium 형식) ──
+   * 표고 = R×256 + G + B/256 − 32768. 한국은 SRTM(약 30m) 기반이라 개략 지형용. */
+  const DEM_URL = (z, x, y) => `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${z}/${x}/${y}.png`;
+  const r2d = 180 / Math.PI;
+  const lon2t = (lon, z) => (lon + 180) / 360 * 2 ** z;
+  const lat2t = (lat, z) => (1 - Math.log(Math.tan(lat / r2d) + 1 / Math.cos(lat / r2d)) / Math.PI) / 2 * 2 ** z;
+  const t2lon = (x, z) => x / 2 ** z * 360 - 180;
+  const t2lat = (y, z) => { const n = Math.PI - 2 * Math.PI * y / 2 ** z; return r2d * Math.atan(Math.sinh(n)); };
+  const loadImg = (url) => new Promise((res, rej) => { const im = new Image(); im.crossOrigin = 'anonymous'; im.onload = () => res(im); im.onerror = () => rej(new Error('표고 타일을 불러오지 못했습니다.')); im.src = url; });
+
+  async function fetchDEM(ll, half, z = 14, stride = 2) {
+    const [w, s, e, n] = llBox(ll, half);
+    const x0 = Math.floor(lon2t(w, z)), x1 = Math.floor(lon2t(e, z)), y0 = Math.floor(lat2t(n, z)), y1 = Math.floor(lat2t(s, z));
+    const pts = [];
+    const cv = document.createElement('canvas'); cv.width = cv.height = 256;
+    const ctx = cv.getContext('2d', { willReadFrequently: true });
+    for (let tx = x0; tx <= x1; tx++) for (let ty = y0; ty <= y1; ty++) {
+      const im = await loadImg(DEM_URL(z, tx, ty));
+      ctx.clearRect(0, 0, 256, 256); ctx.drawImage(im, 0, 0);
+      const d = ctx.getImageData(0, 0, 256, 256).data;
+      for (let py = 0; py < 256; py += stride) for (let px = 0; px < 256; px += stride) {
+        const lon = t2lon(tx + (px + 0.5) / 256, z), lat = t2lat(ty + (py + 0.5) / 256, z);
+        if (lon < w || lon > e || lat < s || lat > n) continue;
+        const k = (py * 256 + px) * 4;
+        pts.push(lon, lat, d[k] * 256 + d[k + 1] + d[k + 2] / 256 - 32768);
+      }
+    }
+    return { pts, z, half, at: new Date().toISOString(), src: 'AWS Terrain Tiles (SRTM 등 공개 표고)' };
+  }
+
+  /* ── 수치지형도 1:5,000 도엽번호(참고) ──
+   * 위도 정수 2자리 + 경도 끝자리 + 1:50,000 도엽(15′, 01~16) + 1:5,000 도엽(1.5′, 001~100) */
+  function sheet5000(lon, lat) {
+    const la = Math.floor(lat), lo = Math.floor(lon);
+    const top = (la + 1 - lat) * 60, left = (lon - lo) * 60;
+    const r50 = Math.min(3, Math.floor(top / 15)), c50 = Math.min(3, Math.floor(left / 15));
+    const r5 = Math.min(9, Math.floor((top - r50 * 15) / 1.5)), c5 = Math.min(9, Math.floor((left - c50 * 15) / 1.5));
+    return `${la}${lo % 10}${String(r50 * 4 + c50 + 1).padStart(2, '0')}${String(r5 * 10 + c5 + 1).padStart(3, '0')}`;
+  }
+  function sheetsFor(ll, half) {
+    const [w, s, e, n] = llBox(ll, half);
+    const out = new Set();
+    for (let lat = s; lat <= n + 1e-9; lat += 0.0125) for (let lon = w; lon <= e + 1e-9; lon += 0.0125) out.add(sheet5000(Math.min(lon, e), Math.min(lat, n)));
+    for (const [lon, lat] of [[w, s], [w, n], [e, s], [e, n]]) out.add(sheet5000(lon, lat));
+    return [...out].sort();
   }
 
   async function sitePoint(p) {
@@ -159,12 +212,19 @@ AP.M3 = (() => {
 
   /* ── 모형 데이터 구성 ────────────────────────── */
   /* 원본(DXF 요소, 브이월드) + 설정 → 원점 기준 좌표의 모형 데이터 */
+  function center(raw, crs) { return AP.Proj.forward(raw.lonlat[0], raw.lonlat[1], crs); }
+
   function prepare(raw, set) {
-    const [cx, cy] = raw.center;
+    const [cx, cy] = center(raw, set.crs);
+    const P = (lo, la) => AP.Proj.forward(lo, la, set.crs);
     const R = set.radius;
     const inBox = (x, y, m = 0) => Math.abs(x - cx) <= R + m && Math.abs(y - cy) <= R + m;
     const layerCat = (l) => (set.layerMap && set.layerMap[l]) || classify(l);
-    const out = { contours: [], spots: [], lines: {}, buildings: [], parcels: [], warnings: [] };
+    const out = { contours: [], spots: [], dem: [], lines: {}, buildings: [], parcels: [], warnings: [] };
+    if (raw.dem && set.terrainSrc !== 'dxf') {
+      const d = raw.dem.pts;
+      for (let i = 0; i < d.length; i += 3) { const [x, y] = P(d[i], d[i + 1]); if (inBox(x, y, 60)) out.dem.push([x - cx, y - cy, d[i + 2]]); }
+    }
     for (const c of CATS) out.lines[c.id] = [];
 
     for (const f of raw.dxf || []) {
@@ -197,12 +257,12 @@ AP.M3 = (() => {
     const vb = [];
     if (vw) {
       for (const b of vw.buildings) {
-        const ring = b.ring.map(([x, y]) => [x - cx, y - cy]);
+        const ring = b.ring.map(([lo, la]) => { const [x, y] = P(lo, la); return [x - cx, y - cy]; });
         if (!ring.some(([x, y]) => inBox(x + cx, y + cy))) continue;
         vb.push({ ring, floors: b.floors, use: b.use, name: b.name, src: 'vw' });
       }
       for (const pc of vw.parcels) {
-        const ring = pc.ring.map(([x, y]) => [x - cx, y - cy]);
+        const ring = pc.ring.map(([lo, la]) => { const [x, y] = P(lo, la); return [x - cx, y - cy]; });
         if (!pc.site && !ring.some(([x, y]) => inBox(x + cx, y + cy))) continue;
         out.parcels.push({ ring, site: pc.site });
       }
@@ -222,7 +282,11 @@ AP.M3 = (() => {
       }
     }
     out.vbuildings = vb;
-    if (!out.contours.length && (raw.dxf || []).length) out.warnings.push('모형 범위 안에 등고선이 없습니다. 레이어 분류나 좌표계·범위를 확인하세요.');
+    if (!out.contours.length && (raw.dxf || []).length) out.warnings.push('수치지형도에서 모형 범위 안의 등고선을 찾지 못했습니다. 레이어 분류나 좌표계를 확인하세요.');
+    // 지형 기준: 수치지형도 등고선이 있으면 우선, 없으면 공개 표고
+    const useDxf = set.terrainSrc !== 'dem' && out.contours.some((c) => c.some((q) => q[2]));
+    out.terrainSrc = useDxf ? 'dxf' : out.dem.length ? 'dem' : 'none';
+    if (!useDxf) { out.dxfContours = out.contours; out.contours = []; }
     return out;
   }
 
@@ -253,7 +317,8 @@ AP.M3 = (() => {
         pts.push(a);
       }
     }
-    for (const s of data.spots) pts.push(s);
+    if (data.terrainSrc === 'dxf') for (const s of data.spots) pts.push(s);
+    if (data.terrainSrc === 'dem') for (const q of data.dem) pts.push(q);
     const inner = pts.filter((q) => Math.abs(q[0]) <= R + step && Math.abs(q[1]) <= R + step);
     const zs = inner.map((q) => q[2]);
     let lo = Infinity, hi = -Infinity; for (const z of zs) { if (z < lo) lo = z; if (z > hi) hi = z; }
@@ -325,7 +390,58 @@ AP.M3 = (() => {
       if (v.some(isNaN)) { const ok = v.filter((z) => !isNaN(z)); return ok.length ? ok.reduce((s, z) => s + z, 0) / ok.length : nearestZ(x, y); }
       return v[0] * (1 - tx) * (1 - ty) + v[1] * tx * (1 - ty) + v[2] * (1 - tx) * ty + v[3] * tx * ty;
     };
-    return { flat: false, positions, index: tri, zMin, zMax, height, points: P.length };
+    return { flat: false, positions, index: tri, zMin, zMax, height, points: P.length, grid, nx, cell, R };
+  }
+
+  /* ── 높이 격자 → 등고선(마칭 스퀘어) ─────────── */
+  function contoursFromGrid(T, interval) {
+    const { grid, nx, cell, R } = T;
+    const out = [];
+    const v = (gx, gy) => grid[gy * nx + gx];
+    const first = Math.ceil(T.zMin / interval) * interval;
+    for (let gy = 0; gy < nx - 1; gy++) for (let gx = 0; gx < nx - 1; gx++) {
+      const a = v(gx, gy), b = v(gx + 1, gy), c = v(gx + 1, gy + 1), d = v(gx, gy + 1);
+      if (isNaN(a) || isNaN(b) || isNaN(c) || isNaN(d)) continue;
+      const lo = Math.min(a, b, c, d), hi = Math.max(a, b, c, d);
+      const x = gx * cell - R, y = gy * cell - R;
+      for (let L = Math.max(first, Math.ceil(lo / interval) * interval); L <= hi; L += interval) {
+        if (L === lo && L === hi) continue;
+        const pts = [];
+        const edge = (v1, v2, x1, y1, x2, y2) => { if ((v1 - L) * (v2 - L) < 0 || (v1 === L && v2 !== L)) { const t = (L - v1) / (v2 - v1); pts.push(x1 + (x2 - x1) * t, y1 + (y2 - y1) * t); } };
+        edge(a, b, x, y, x + cell, y); edge(b, c, x + cell, y, x + cell, y + cell);
+        edge(c, d, x + cell, y + cell, x, y + cell); edge(d, a, x, y + cell, x, y);
+        for (let i = 0; i + 3 < pts.length; i += 4) out.push(pts[i], pts[i + 1], L, pts[i + 2], pts[i + 3], L);
+      }
+    }
+    return out;
+  }
+
+  /* ── ZIP에서 DXF 꺼내기(브이월드 내려받기 파일) ── */
+  async function unzip(buf) {
+    const dv = new DataView(buf), u8 = new Uint8Array(buf);
+    let eocd = -1;
+    for (let i = buf.byteLength - 22; i >= Math.max(0, buf.byteLength - 65557); i--) if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+    if (eocd < 0) throw new Error('ZIP 파일을 읽을 수 없습니다.');
+    const count = dv.getUint16(eocd + 10, true);
+    let o = dv.getUint32(eocd + 16, true);
+    const out = [];
+    for (let k = 0; k < count; k++) {
+      if (dv.getUint32(o, true) !== 0x02014b50) break;
+      const flag = dv.getUint16(o + 8, true), method = dv.getUint16(o + 10, true), csize = dv.getUint32(o + 20, true);
+      const nlen = dv.getUint16(o + 28, true), elen = dv.getUint16(o + 30, true), clen = dv.getUint16(o + 32, true), loc = dv.getUint32(o + 42, true);
+      const nameBytes = u8.subarray(o + 46, o + 46 + nlen);
+      const name = new TextDecoder(flag & 0x800 ? 'utf-8' : 'euc-kr').decode(nameBytes);
+      o += 46 + nlen + elen + clen;
+      if (!/\.dxf$/i.test(name)) continue;
+      const start = loc + 30 + dv.getUint16(loc + 26, true) + dv.getUint16(loc + 28, true);
+      const raw = buf.slice(start, start + csize);
+      let data;
+      if (method === 0) data = raw;
+      else if (method === 8) data = await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer();
+      else throw new Error(`${name}: 지원하지 않는 압축 방식입니다.`);
+      out.push({ name: name.split('/').pop(), data });
+    }
+    return out;
   }
 
   /* ── 보관(IndexedDB) ────────────────────────── */
@@ -340,5 +456,5 @@ AP.M3 = (() => {
   const store = (id, v) => tx('readwrite', (s) => s.put(v, id));
   const remove = (id) => tx('readwrite', (s) => s.delete(id));
 
-  return { CATS, catById, classify, USES, useOf, sun, fetchVWorld, sitePoint, prepare, terrain, centroid, bounds, pointIn, load, store, remove };
+  return { CATS, catById, classify, USES, useOf, sun, fetchVWorld, fetchDEM, sheetsFor, sheet5000, sitePoint, center, prepare, terrain, contoursFromGrid, unzip, centroid, bounds, pointIn, load, store, remove };
 })();
