@@ -5,11 +5,11 @@
 window.AP = window.AP || {};
 
 AP.PHASES = {
-  design: { name: '설계', color: '#4f7cff' },
-  review: { name: '심의·평가', color: '#f08a24' },
-  permit: { name: '인허가', color: '#d64545' },
-  build:  { name: '공사', color: '#2e9e6b' },
-  custom: { name: '사용자 추가', color: '#8a63d2' },
+  design: { name: '설계', color: '#4b6a8c' },
+  review: { name: '심의·평가', color: '#c2833a' },
+  permit: { name: '인허가', color: '#a8473e' },
+  build:  { name: '공사', color: '#4e7d5b' },
+  custom: { name: '사용자 추가', color: '#6e6a91' },
 };
 
 AP.PROCESSES = [

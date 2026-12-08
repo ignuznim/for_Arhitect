@@ -4,30 +4,41 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>건축 법규검토 · 인허가 일정</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
 <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
-<header class="topbar">
-  <div class="brand">ARCH<span>·</span>REVIEW <small>법규검토 · 인허가 일정</small></div>
-  <div class="project-switch">
-    <span id="syncState" class="sync"></span>
-    <select id="projectSelect" aria-label="프로젝트 선택"></select>
-    <button id="btnNewProject" class="ghost">＋ 새 프로젝트</button>
+<div class="app">
+  <aside class="side">
+    <div class="brand">ARCH·REVIEW<small>법규검토 · 인허가 관리</small></div>
+    <nav class="tabs" id="tabs" aria-label="메뉴">
+      <div class="nav-group">프로젝트 업무</div>
+      <button data-tab="project"><i>00</i>프로젝트 · 법규 기준</button>
+      <button data-tab="site"><i>01</i>대지 · 관련 법규</button>
+      <button data-tab="review"><i>02</i>법규 검토</button>
+      <button data-tab="schedule"><i>03</i>일정표</button>
+      <button data-tab="checklist"><i>04</i>단계별 체크리스트</button>
+      <button data-tab="records"><i>05</i>협의 · 기록 · 비용</button>
+      <div class="nav-group">관리</div>
+      <button data-tab="lawdb"><i>DB</i>법규 DB</button>
+      <button data-tab="settings"><i>SET</i>설정</button>
+    </nav>
+    <div class="side-foot"><span id="syncState" class="sync off">이 브라우저에 저장</span></div>
+  </aside>
+
+  <div class="main-col">
+    <header class="topbar">
+      <div class="page-title"><span id="pageStep" class="step"></span><h1 id="pageTitle"></h1></div>
+      <div class="project-switch">
+        <label for="projectSelect" class="lbl">프로젝트</label>
+        <select id="projectSelect"></select>
+        <button id="btnNewProject">새 프로젝트</button>
+      </div>
+    </header>
+    <div id="ctx" class="ctx"></div>
+    <main id="view"></main>
   </div>
-</header>
-
-<nav class="tabs" id="tabs">
-  <button data-tab="project">0. 프로젝트 · 법규 기준</button>
-  <button data-tab="site">1. 대지 · 관련 법규</button>
-  <button data-tab="review">2. 법규 검토</button>
-  <button data-tab="schedule">3. 일정표</button>
-  <button data-tab="checklist">4. 단계별 체크리스트</button>
-  <button data-tab="records">5. 협의·기록·비용</button>
-  <button data-tab="lawdb">법규 DB</button>
-  <button data-tab="settings">설정</button>
-</nav>
-
-<main id="view"></main>
+</div>
 
 <div id="toast" class="toast" hidden></div>
 

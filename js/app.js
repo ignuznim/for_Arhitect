@@ -80,10 +80,24 @@
     const sel = $('#projectSelect');
     sel.innerHTML = AP.Store.projects().map((x) => `<option value="${x.id}" ${x.id === p.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('');
     document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === state.tab || (state.tab === 'report' && b.dataset.tab === 'review')));
+    const nav = document.querySelector(`#tabs button[data-tab="${state.tab === 'report' ? 'review' : state.tab}"]`);
+    $('#pageStep').textContent = state.tab === 'report' ? '02' : nav ? nav.querySelector('i').textContent : '';
+    $('#pageTitle').textContent = state.tab === 'report' ? '법규 검토 보고서' : nav ? nav.textContent.replace(nav.querySelector('i').textContent, '') : '';
+    $('#ctx').innerHTML = contextBar(p);
     const view = $('#view');
     const fn = { project: viewProject, site: viewSite, review: viewReview, report: viewReport, schedule: viewSchedule, checklist: viewChecklist, records: viewRecords, lawdb: viewLawDB, settings: viewSettings }[state.tab];
     view.innerHTML = fn(p);
     document.body.classList.toggle('report-mode', state.tab === 'report');
+  }
+
+  /* 프로젝트 핵심 정보 (모든 화면 상단) */
+  function contextBar(p) {
+    const s = p.site, z = AP.zoneByCode(s.zone);
+    const place = [(AP.regionById(s.region) || {}).name, s.sigungu].filter(Boolean).join(' ');
+    const item = (k, v, cls = '') => `<div class="${cls}"><span>${k}</span><b>${v || '<em>미입력</em>'}</b></div>`;
+    return item('주소', esc(s.address || ''), 'wide') + item('지자체', esc(place)) + item('용도지역', esc(z ? z.name : ''))
+      + item('대지면적', s.siteArea ? `${fmt(AP.num(s.siteArea))} ㎡` : '', 'num')
+      + item('법규 기준일', `${esc(AP.Law.baseDate(p))} <small>${p.law.mode === 'fixed' ? '고정' : '최신'}</small>`, 'num');
   }
 
   /* 0. 프로젝트 · 법규 기준 */
@@ -108,7 +122,7 @@
 
     <section class="card">
       <h2>법규 적용 기준</h2>
-      <p class="muted">법규는 시행일별 버전으로 관리됩니다. 프로젝트 진행 상황에 따라 최신 법규를 적용하거나, 특정 시점(예: 건축허가 신청일)의 종전 규정을 유지할 수 있습니다.</p>
+      <p class="muted small">법규는 시행일별 버전으로 관리됩니다. 진행 상황에 따라 최신 법규 또는 특정 시점의 종전 규정을 적용합니다.</p>
       <div class="radio-cards">
         <label class="rc ${p.law.mode === 'latest' ? 'on' : ''}"><input type="radio" name="lawmode" value="latest" data-bind="law.mode" ${p.law.mode === 'latest' ? 'checked' : ''}>
           <b>최신 법규 적용</b><span>오늘(${AP.today()}) 시행 중인 규정으로 검토합니다. 계획 초기 단계에 권장.</span></label>
@@ -123,8 +137,8 @@
       </div>` : ''}
       <p class="callout">현재 적용 기준일: <b>${base}</b> ${p.law.mode === 'fixed' ? `(${esc(p.law.baseReason || '기준일 고정')})` : '(최신)'}</p>
 
-      <h3>조항별 적용 버전</h3>
-      <p class="muted">개별 조항만 다른 버전으로 고정할 수 있습니다(경과규정·특례 등). '자동'은 위 기준일에 따릅니다.</p>
+      <h3 class="mt">조항별 적용 버전</h3>
+      <p class="muted small">경과규정·특례 등으로 개별 조항만 다른 버전을 고정할 수 있습니다. '자동'은 위 기준일을 따릅니다.</p>
       <table class="tbl">
         <thead><tr><th>구분</th><th>조항</th><th>근거</th><th>적용 버전</th><th>상태</th></tr></thead>
         <tbody>${rules.map((r) => {
@@ -191,7 +205,7 @@
 
     <section class="card">
       <h2>적용 조례</h2>
-      <p class="muted small">조례마다 제정 권한이 다릅니다. 특별시·광역시는 건폐율·용적률을 시 조례로 정하고 자치구는 건축·주차 위임사항을 정하며, 도 지역은 시·군 조례가 정합니다. 건폐율·용적률은 <b>2. 법규 검토</b>에서 상한값이 자동 적용되며 직접 수정할 수 있습니다.</p>
+      <p class="muted small">특별시·광역시는 건폐율·용적률을 시 조례로, 건축·주차 위임사항을 자치구 조례로 정합니다. 도 지역은 시·군 조례가 정합니다.</p>
       ${ords.length ? `<table class="tbl">
         <thead><tr><th>구분</th><th>조례</th><th>수준</th><th>주요 규정</th><th>DB 수록</th></tr></thead>
         <tbody>${ords.map((o) => `<tr><td>${{ urban: '도시계획', building: '건축', parking: '주차' }[o.kind]}</td>
@@ -236,7 +250,7 @@
     return `
     <section class="card">
       <h2>계획안</h2>
-      <p class="muted small">건폐율·용적률은 적용 가능한 상한, 층수·높이·면적은 그 상한으로 지을 수 있는 최대 규모가 <i class="tag">자동</i>으로 들어갑니다. 값을 고치면 수정값이 반영되고, <b>↺ 자동</b>을 누르면 되돌아갑니다.</p>
+      <p class="muted small"><i class="tag">자동</i> 점선 칸은 상한 기준 최대 규모입니다. 값을 고치면 수정값이 적용되고, <b>↺ 자동</b>으로 되돌립니다.</p>
       <div class="grid4">
         ${autoInput(p, 'plan.bcr', r.density.autoBcr, { label: '적용 건폐율', unit: '%', hint: r.density.autoBasis })}
         ${autoInput(p, 'plan.far', r.density.autoFar, { label: '적용 용적률', unit: '%', hint: r.density.autoBasis })}
@@ -417,7 +431,7 @@
     const endDate = AP.Schedule.addWeeks(sched.start, sched.totalWeeks);
     return `
     <section class="card">
-      <h2>개략 일정표</h2>
+      <h2>개략 일정</h2>
       <div class="row gap align-end">
         ${input(p, 'schedule.startDate', { label: '착수일', type: 'date' })}
         <div class="stat"><span>총 기간</span><b>${sched.totalWeeks}주 · 약 ${Math.round(sched.totalWeeks / 4.345)}개월</b></div>
@@ -426,7 +440,7 @@
         <button data-act="csv">CSV 내보내기</button>
         <button data-act="sched-reset">기본값으로 초기화</button>
       </div>
-      <p class="muted small">기간·지연(선행 완료 후 대기)을 바꾸면 후속 행위가 자동으로 밀립니다. <span class="crit-sample"></span> 붉은 테두리 = 주공정(전체 기간을 결정하는 행위).</p>
+      <p class="muted small">기간·지연을 바꾸면 후속 행위가 자동으로 조정됩니다. <span class="crit-sample"></span>주공정(전체 기간을 결정하는 행위)</p>
       <div class="legend">${Object.entries(AP.PHASES).map(([k, v]) => `<span><i style="background:${v.color}"></i>${v.name}</span>`).join('')}</div>
       ${ganttHTML(sched, true, ov)}
     </section>
@@ -537,23 +551,25 @@
     const excluded = ck.stages.filter((x) => !x.included && AP.processById(x.id));
     return `
     <section class="card">
-      <h2>단계별 업무 체크리스트</h2>
-      <p class="muted small">일정표의 단계마다 체크리스트가 붙습니다. 법규 검토 결과(규모·용도·지역지구)에 따라 항목이 자동으로 골라지고, 기한은 각 단계의 종료일과 연계됩니다(회색, 직접 수정 가능). 일정에서 단계를 넣거나 빼면 체크리스트도 함께 바뀝니다. ⚠ 표시는 기준이 개략값이니 원문을 확인하세요.</p>
+      <h2>진행 현황</h2>
+      <p class="muted small">일정표의 단계별로 항목이 법규 검토 결과에 맞춰 자동 선정됩니다. 기한의 점선 칸은 단계 종료일 연계값이며 직접 수정할 수 있습니다. ⚠ 기준은 원문 확인 필요.</p>
       <div class="ck-summary">
         <div class="stat"><span>진행률</span><b>${pct}%</b> <small>${sm.done}/${sm.total} 항목</small></div>
         <div class="stat"><span>완료 단계</span><b>${sm.stagesDone}/${sm.stages}</b></div>
         <div class="stat"><span>진행중 항목</span><b>${sm.doing}</b></div>
         <div class="stat ${sm.overdue ? 'bad' : ''}"><span>기한 경과</span><b>${sm.overdue}</b></div>
         <div class="stat"><span>미결 협의 기록</span><b>${AP.Records.open(p).length}</b></div>
-        <div class="grow"></div>
+      </div>
+      <div class="ck-tools">
         <div class="seg">${[['all', '전체'], ['open', '미완료'], ['required', '필요 항목']].map(([k, n]) => `<button class="${f === k ? 'on' : ''}" data-act="ck-filter" data-f="${k}">${n}</button>`).join('')}</div>
         <label class="chk small"><input type="checkbox" data-act-chk="ck-na" ${state.ckShowNA ? 'checked' : ''}> 해당 없음 보기</label>
         <button data-act="ck-expand">모두 펼치기</button><button data-act="ck-collapse">모두 접기</button>
+        <span class="grow"></span>
         <button data-act="ck-csv">CSV</button><button data-act="ck-print">인쇄</button>
       </div>
       <div class="bar-track"><i style="width:${pct}%"></i></div>
     </section>
-    ${included.map(stageCard).join('')}
+    <div class="ck-stages">${included.map(stageCard).join('')}</div>
     ${excluded.length ? `<section class="card no-print"><h3>일정에 없는 단계</h3>
       <p class="muted small">법규 검토상 해당 없음·검토 필요로 판정되어 일정에서 빠진 단계입니다. 필요하면 일정에 넣으세요. 체크리스트도 함께 생깁니다.</p>
       <div class="chips-row">${excluded.map((x) => `<button class="ghost" data-act="ck-include" data-id="${esc(x.id)}">＋ ${esc(x.name)} ${x.status === 'check' ? '<b class="badge chk">검토</b>' : ''}</button>`).join('')}</div></section>` : ''}`;
@@ -579,8 +595,7 @@
     const cands = AP.Records.costCandidates(p, ck);
     return `
     <section class="card">
-      <h2>협의 · 기록 · 비용</h2>
-      <p class="muted small">관계기관 보완 요청, 심의·협의 의견, 회의·통화, 결정사항을 단계별로 기록하고 조치 기한을 관리합니다. 미결 건수는 단계별 체크리스트와 보고서에도 표시됩니다.</p>
+      <h2>현황</h2>
       <div class="ck-summary">
         <div class="stat"><span>미결 기록</span><b>${open.length}</b></div>
         <div class="stat ${over.length ? 'bad' : ''}"><span>조치 기한 경과</span><b>${over.length}</b></div>
@@ -664,7 +679,7 @@
     const add = state.addVersionFor && AP.ruleById(state.addVersionFor);
     return `
     <section class="card">
-      <h2>법규 DB</h2>
+      <h2>수록 조항 · 개정 현황</h2>
       <p class="muted">DB 수록 기준일 <b>${AP.DB_BASELINE}</b>. 국가법령정보센터에서 각 법령의 현행 시행일자를 조회해, DB 기준일(또는 사용자 확인일) 이후 개정된 법령을 표시합니다(GitHub Actions가 매일 자동 조회).
       개정 내용을 확인한 뒤 수치가 바뀌었으면 <b>버전 추가</b>로 새 시행일의 값을 등록하고, 바뀌지 않았으면 <b>확인 완료</b>를 누르세요.</p>
       <div class="row gap">
@@ -1010,7 +1025,7 @@
     const el = $('#syncState');
     if (!el) return;
     el.className = 'sync ' + st.state;
-    el.textContent = st.state === 'off' ? '' : st.state === 'ok' ? `GitHub 저장됨 ${st.at}` : st.state === 'sync' ? `GitHub ${st.msg}…` : 'GitHub 오류';
+    el.textContent = st.state === 'off' ? '이 브라우저에 저장' : st.state === 'ok' ? `GitHub 저장됨 ${st.at}` : st.state === 'sync' ? `GitHub ${st.msg}…` : 'GitHub 오류';
     el.title = st.msg || '';
   };
   (async () => {
