@@ -51,12 +51,12 @@ AP.newProject = (name) => ({
   updatedAt: new Date().toISOString(),
   law: { mode: 'latest', baseDate: AP.today(), baseReason: '', pins: {} },
   site: {
-    address: '', region: '', pnu: '', jibun: '', siteArea: '', zone: '', flags: [],
+    address: '', region: '', sigungu: '', pnu: '', jibun: '', siteArea: '', zone: '', flags: [],
     roadWidth: '', frontage: '', landCategory: '', landUseRaw: [], lookupAt: '',
     dupaChange: false, dupaBcr: '', dupaFar: '', ordBcr: '', ordFar: '', heightLimit: '',
   },
   plan: {
-    uses: [], floorsAbove: '', floorsBelow: '', depth: '', height: '',
+    uses: [], bcr: '', far: '', floorHeight: '', floorsAbove: '', floorsBelow: '', depth: '', height: '',
     gfaAbove: '', gfaTotal: '', units: '', exclusiveTotal: '', smallUnits: '', special: false, landChange: false,
   },
   schedule: { startDate: AP.today(), overrides: {}, custom: [] },

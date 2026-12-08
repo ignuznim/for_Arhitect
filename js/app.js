@@ -58,6 +58,17 @@
       <input data-bind="${path}" type="${opt.type || 'text'}" value="${esc(v)}" placeholder="${esc(opt.ph || '')}" ${opt.step ? `step="${opt.step}"` : ''}>
       ${opt.unit ? `<em>${esc(opt.unit)}</em>` : ''}</label>`;
   };
+  /* 자동값(상한·추정)을 보여주고, 사용자가 고치면 그 값을 쓰는 입력칸 */
+  const autoInput = (p, path, autoVal, opt = {}) => {
+    const uv = getPath(p, path);
+    const user = uv !== '' && uv != null;
+    const v = user ? uv : (autoVal ?? '');
+    return `<label class="fld ${user ? 'user' : 'auto'}"><span>${esc(opt.label)} ${user
+      ? `<button class="x reset" data-act="reset-field" data-path="${path}" title="자동값(${esc(autoVal ?? '-')})으로 되돌리기">↺ 자동</button>`
+      : '<i class="tag">자동</i>'}</span>
+      <input data-bind="${path}" data-auto="${esc(autoVal ?? '')}" type="number" step="${opt.step || 'any'}" value="${esc(v)}">
+      ${opt.unit ? `<em>${esc(opt.unit)}</em>` : ''}${opt.hint ? `<small class="hint">${esc(opt.hint)}</small>` : ''}</label>`;
+  };
   const badge = (status) => ({
     required: '<b class="badge req">필요</b>', check: '<b class="badge chk">검토 필요</b>', na: '<b class="badge na">해당 없음</b>', custom: '<b class="badge cus">추가</b>',
     O: '<b class="badge ok">허용</b>', C: '<b class="badge chk">조례·조건부</b>', X: '<b class="badge req">불허</b>', '?': '<b class="badge na">?</b>',
@@ -136,6 +147,7 @@
   function viewSite(p) {
     const s = p.site;
     const caps = state.caps || {};
+    const ords = AP.ordinances(s.region, s.sigungu);
     const zone = AP.zoneByCode(s.zone);
     const rules = AP.Law.applicableRules(p);
     return `
@@ -159,6 +171,8 @@
       <div class="grid4">
         <label class="fld"><span>광역 지자체</span><select data-bind="site.region"><option value="">선택</option>
           ${AP.REGIONS.map((r) => `<option value="${r.id}" ${s.region === r.id ? 'selected' : ''}>${r.name}</option>`).join('')}</select></label>
+        <label class="fld"><span>기초 지자체(시·군·구)</span><select data-bind="site.sigungu" ${(AP.SIGUNGU[s.region] || []).length ? '' : 'disabled'}><option value="">${s.region === 'sejong' ? '해당 없음(단층제)' : '선택'}</option>
+          ${(AP.SIGUNGU[s.region] || []).map((n) => `<option ${s.sigungu === n ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
         <label class="fld"><span>용도지역</span><select data-bind="site.zone"><option value="">선택</option>
           ${AP.ZONES.map((z) => `<option value="${z.code}" ${s.zone === z.code ? 'selected' : ''}>${z.name}</option>`).join('')}</select></label>
         ${input(p, 'site.siteArea', { label: '대지면적', unit: '㎡', type: 'number' })}
@@ -173,14 +187,23 @@
         ${input(p, 'site.dupaBcr', { label: '건폐율(결정)', unit: '%', type: 'number' })}
         ${input(p, 'site.dupaFar', { label: '적용 용적률(기준/허용)', unit: '%', type: 'number' })}
         <label class="chk"><input type="checkbox" data-bind="site.dupaChange" ${s.dupaChange ? 'checked' : ''}> 지구단위계획 변경 필요</label></div></div>` : ''}
-      <div class="subcard"><h4>조례 건폐율·용적률 직접 입력 <span class="muted small">(비워두면 ${s.region === 'seoul' ? '서울시 조례 DB값' : '법령 상한'} 적용)</span></h4><div class="grid4">
-        ${input(p, 'site.ordBcr', { label: '조례 건폐율', unit: '%', type: 'number' })}
-        ${input(p, 'site.ordFar', { label: '조례 용적률', unit: '%', type: 'number' })}</div></div>
+    </section>
+
+    <section class="card">
+      <h2>적용 조례</h2>
+      <p class="muted small">조례마다 제정 권한이 다릅니다. 특별시·광역시는 건폐율·용적률을 시 조례로 정하고 자치구는 건축·주차 위임사항을 정하며, 도 지역은 시·군 조례가 정합니다. 건폐율·용적률은 <b>2. 법규 검토</b>에서 상한값이 자동 적용되며 직접 수정할 수 있습니다.</p>
+      ${ords.length ? `<table class="tbl">
+        <thead><tr><th>구분</th><th>조례</th><th>수준</th><th>주요 규정</th><th>DB 수록</th></tr></thead>
+        <tbody>${ords.map((o) => `<tr><td>${{ urban: '도시계획', building: '건축', parking: '주차' }[o.kind]}</td>
+          <td><a href="${AP.ordinanceLink(o.name)}" target="_blank" rel="noopener">${esc(o.name)}</a></td><td>${o.level}</td>
+          <td class="small">${esc(o.governs)}</td>
+          <td class="small">${AP.RULES.some((r) => r.ordinance && r.law === o.name) ? '<b class="badge ok">수록</b>' : '<span class="muted">미수록 — 원문 확인</span>'}</td></tr>`).join('')}</tbody>
+      </table>` : '<p class="muted">광역 지자체를 선택하세요.</p>'}
     </section>
 
     <section class="card">
       <h2>관련 법규 정리</h2>
-      <p class="muted">적용 기준일 <b>${AP.Law.baseDate(p)}</b> ${p.law.mode === 'fixed' ? '(기준일 고정)' : '(최신)'} · ${zone ? esc(zone.name) : '용도지역 미선택'} · ${esc((AP.regionById(s.region) || {}).name || '지자체 미선택')}</p>
+      <p class="muted">적용 기준일 <b>${AP.Law.baseDate(p)}</b> ${p.law.mode === 'fixed' ? '(기준일 고정)' : '(최신)'} · ${zone ? esc(zone.name) : '용도지역 미선택'} · ${esc((AP.regionById(s.region) || {}).name || '지자체 미선택')} ${esc(s.sigungu || '')}</p>
       <table class="tbl">
         <thead><tr><th>분야</th><th>법령 · 조항</th><th>내용</th><th>적용 버전</th></tr></thead>
         <tbody>${rules.map((r) => {
@@ -202,7 +225,24 @@
     const hasHousing = (pl.uses || []).some((u) => u.use === 'apt' || u.use === 'mh');
     return `
     <section class="card">
-      <h2>계획안 <span class="muted small">비워둔 항목은 허용 최대 규모로 추정합니다</span></h2>
+      <h2>계획안</h2>
+      <p class="muted small">건폐율·용적률은 적용 가능한 상한, 층수·높이·면적은 그 상한으로 지을 수 있는 최대 규모가 <i class="tag">자동</i>으로 들어갑니다. 값을 고치면 수정값이 반영되고, <b>↺ 자동</b>을 누르면 되돌아갑니다.</p>
+      <div class="grid4">
+        ${autoInput(p, 'plan.bcr', r.density.autoBcr, { label: '적용 건폐율', unit: '%', hint: r.density.autoBasis })}
+        ${autoInput(p, 'plan.far', r.density.autoFar, { label: '적용 용적률', unit: '%', hint: r.density.autoBasis })}
+        <div class="fld"><span>최대 건축면적</span><b class="big">${fmt(r.density.maxBuildingArea)} ㎡</b></div>
+        <div class="fld"><span>최대 지상 연면적</span><b class="big">${fmt(r.density.maxGfaAbove)} ㎡</b></div>
+      </div>
+      <div class="grid4 mt">
+        ${autoInput(p, 'plan.floorsAbove', r.scale.auto.floorsAbove, { label: '지상 층수', unit: '층', step: 1 })}
+        ${autoInput(p, 'plan.floorsBelow', r.scale.auto.floorsBelow, { label: '지하 층수', unit: '층', step: 1 })}
+        ${autoInput(p, 'plan.floorHeight', r.scale.auto.floorHeight, { label: '평균 층고', unit: 'm' })}
+        ${autoInput(p, 'plan.height', r.scale.auto.height, { label: '건축물 높이', unit: 'm', hint: p.site.heightLimit ? `높이 제한 ${p.site.heightLimit}m` : '' })}
+        ${autoInput(p, 'plan.gfaAbove', r.scale.auto.gfaAbove, { label: '용적률 산정 연면적', unit: '㎡' })}
+        ${autoInput(p, 'plan.gfaTotal', r.scale.auto.gfaTotal, { label: '연면적 합계', unit: '㎡', hint: '지하층 대지면적 70% 가정' })}
+        ${autoInput(p, 'plan.depth', r.scale.auto.depth, { label: '최대 굴착깊이', unit: 'm', hint: '지하층당 3.6m + 1.5m 가정' })}
+      </div>
+      <h3 class="mt">용도</h3>
       <table class="tbl uses">
         <thead><tr><th>용도</th><th>바닥면적(㎡)</th><th>가능 여부</th><th></th></tr></thead>
         <tbody>${(pl.uses || []).map((u, i) => `<tr>
@@ -214,12 +254,6 @@
       </table>
       <button data-act="add-use">＋ 용도 추가</button>
       <div class="grid4 mt">
-        ${input(p, 'plan.floorsAbove', { label: '지상 층수', unit: '층', type: 'number' })}
-        ${input(p, 'plan.floorsBelow', { label: '지하 층수', unit: '층', type: 'number' })}
-        ${input(p, 'plan.height', { label: '건축물 높이', unit: 'm', type: 'number' })}
-        ${input(p, 'plan.depth', { label: '최대 굴착깊이', unit: 'm', type: 'number' })}
-        ${input(p, 'plan.gfaAbove', { label: '용적률 산정 연면적', unit: '㎡', type: 'number' })}
-        ${input(p, 'plan.gfaTotal', { label: '연면적 합계', unit: '㎡', type: 'number' })}
         ${hasHousing ? input(p, 'plan.units', { label: '세대수', unit: '세대', type: 'number' }) + input(p, 'plan.exclusiveTotal', { label: '전용면적 합계', unit: '㎡', type: 'number' }) + input(p, 'plan.smallUnits', { label: '전용 60㎡ 이하 세대', unit: '세대', type: 'number' }) : ''}
       </div>
       <div class="row gap">
@@ -239,6 +273,7 @@
     <section class="card">
       <h3>1. 대지 개요</h3>
       <table class="kv">
+        <tr><th>지자체</th><td>${esc([(AP.regionById(p.site.region) || {}).name, p.site.sigungu].filter(Boolean).join(' ') || '-')}</td></tr>
         <tr><th>주소</th><td>${esc(p.site.address || '-')}${p.site.jibun ? ` <span class="small muted">(${esc(p.site.jibun)})</span>` : ''}</td></tr>
         <tr><th>용도지역</th><td>${esc(r.zone ? r.zone.name : '-')}</td></tr>
         <tr><th>지역·지구·구역</th><td>${r.flagNotes.length ? r.flagNotes.map((f) => esc(f.name)).join(', ') : '-'}</td></tr>
@@ -252,8 +287,8 @@
         <thead><tr><th></th><th>건폐율</th><th>용적률</th></tr></thead>
         <tbody>
           <tr><td>국토계획법 시행령 상한</td><td>${fmt(d.lawBcr)}%</td><td>${fmt(d.lawFarMin)}~${fmt(d.lawFarMax)}%</td></tr>
-          <tr><td>조례 (${esc(d.ordSource || '미입력')})</td><td>${d.ordBcr != null ? fmt(d.ordBcr) + '%' : '-'}</td><td>${d.ordFar != null ? fmt(d.ordFar) + '%' : '-'}</td></tr>
-          <tr class="hl"><td><b>적용</b> <span class="small muted">${esc(d.basis || '')}</span></td><td><b>${fmt(d.bcr)}%</b></td><td><b>${fmt(d.far)}%</b></td></tr>
+          <tr><td>조례 (${esc(d.ordSource || d.urbanOrdinance || '미선택')})</td><td>${d.ordBcr != null ? fmt(d.ordBcr) + '%' : '<span class="muted">DB 미수록</span>'}</td><td>${d.ordFar != null ? fmt(d.ordFar) + '%' : '<span class="muted">DB 미수록</span>'}</td></tr>
+          <tr class="hl"><td><b>적용</b> <span class="small muted">${esc(d.basis || '')}</span></td><td><b>${fmt(d.bcr)}%</b>${d.userBcr ? ' <b class="badge cus">수정</b>' : ''}</td><td><b>${fmt(d.far)}%</b>${d.userFar ? ' <b class="badge cus">수정</b>' : ''}</td></tr>
           <tr><td>최대 규모</td><td>건축면적 ${fmt(d.maxBuildingArea)} ㎡</td><td>지상 연면적 ${fmt(d.maxGfaAbove)} ㎡</td></tr>
         </tbody>
       </table>
@@ -508,9 +543,11 @@
     const p = current();
     if (t.id === 'projectSelect') { state.projectId = t.value; state.addrResults = []; state.msg = ''; return render(); }
     if (t.dataset.bind) {
-      const v = t.type === 'checkbox' ? t.checked : t.value;
+      let v = t.type === 'checkbox' ? t.checked : t.value;
+      if (t.dataset.auto != null && (v === '' || (t.dataset.auto !== '' && Number(v) === Number(t.dataset.auto)))) v = '';
       setPath(p, t.dataset.bind, v);
-      if (t.dataset.bind === 'site.address' && !p.site.region) p.site.region = AP.detectRegion(v);
+      if (t.dataset.bind === 'site.address') detectPlace(p, v);
+      if (t.dataset.bind === 'site.region') p.site.sigungu = '';
       save(p); return render();
     }
     if (t.dataset.flag) {
@@ -570,6 +607,7 @@
       case 'to-latest': p.law.mode = 'latest'; p.law.pins = {}; save(p); toast('모든 조항을 최신 법규로 갱신했습니다.'); render(); break;
       case 'lookup': await lookupAddress(p); break;
       case 'pick-addr': await pickAddress(p, state.addrResults[+b.dataset.i]); break;
+      case 'reset-field': setPath(p, b.dataset.path, ''); save(p); render(); break;
       case 'add-use': p.plan.uses.push({ use: '', area: '' }); save(p); render(); break;
       case 'del-use': p.plan.uses.splice(+b.dataset.i, 1); save(p); render(); break;
       case 'report': state.tab = 'report'; render(); window.scrollTo(0, 0); break;
@@ -630,9 +668,18 @@
     }
   }
 
+  /* 주소 → 광역·기초 지자체 */
+  function detectPlace(p, addr) {
+    const rg = AP.detectRegion(addr);
+    if (!rg) return;
+    if (rg !== p.site.region) { p.site.region = rg; p.site.sigungu = ''; }
+    const sg = AP.detectSigungu(addr, rg);
+    if (sg) p.site.sigungu = sg;
+  }
+
   async function lookupAddress(p) {
     if (!p.site.address) return toast('주소를 입력하세요.');
-    p.site.region = AP.detectRegion(p.site.address) || p.site.region; save(p);
+    detectPlace(p, p.site.address); save(p);
     if (!(state.caps && state.caps.vworld)) { state.msg = '자동 조회 불가(서버/인증키 없음) — 지자체를 주소로 판별했습니다. 나머지는 직접 입력하세요.'; return render(); }
     try {
       state.msg = '조회 중…'; render();
@@ -655,7 +702,7 @@
         landUseRaw: d.landUse, lookupAt: AP.today(),
         zone: parsed.zone || p.site.zone, flags: [...new Set([...p.site.flags, ...parsed.flags])],
       });
-      p.site.region = AP.detectRegion(p.site.address) || AP.detectRegion(p.site.jibun) || p.site.region;
+      detectPlace(p, p.site.address); if (!p.site.sigungu) detectPlace(p, p.site.jibun);
       save(p); state.addrResults = [];
       state.msg = `조회 완료 — ${parsed.zone ? AP.zoneByCode(parsed.zone).name : '용도지역 자동 판별 실패(직접 선택)'}${d.landUse.length > 1 ? ' · 용도지역이 둘 이상이면 면적 비율로 가중 산정해야 합니다(국토계획법 제84조).' : ''}`;
     } catch (err) { state.msg = '토지이용계획 조회 실패: ' + err.message; }

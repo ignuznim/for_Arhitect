@@ -18,31 +18,39 @@ AP.Review = {
     if (!zone) out.warnings.push('용도지역을 선택하세요.');
     if (!siteArea) out.warnings.push('대지면적을 입력하세요.');
 
-    /* ── 1. 건폐율 · 용적률 ───────────────────────── */
+    /* ── 1. 건폐율 · 용적률 — 적용 가능한 상한을 자동값으로, 사용자가 수정하면 그 값 ── */
     const d = {};
+    const ords = AP.ordinances(s.region, s.sigungu);
+    const urbanOrd = ords.find((o) => o.kind === 'urban');
+    d.urbanOrdinance = urbanOrd ? urbanOrd.name : '';
     if (zone) {
       const law = val('zoning.law')[zone.code];
       d.lawBcr = law.bcr; d.lawFarMin = law.farMin; d.lawFarMax = law.farMax;
       let ordBcr = null, ordFar = null, ordSource = null;
-      if (num(s.ordBcr) != null || num(s.ordFar) != null) {
-        ordBcr = num(s.ordBcr); ordFar = num(s.ordFar); ordSource = '사용자 입력(조례)';
-      } else if (s.region === 'seoul') {
+      if (s.region === 'seoul') {
         const t = val('zoning.seoul')[zone.code];
         if (t) { ordBcr = t.bcr; ordFar = t.far; ordSource = '서울특별시 도시계획 조례'; }
       }
       d.ordBcr = ordBcr; d.ordFar = ordFar; d.ordSource = ordSource;
-      if (!ordSource) out.warnings.push(`${region ? region.name : '해당 지자체'} 도시계획조례의 건폐율·용적률을 확인해 입력하세요. 현재는 법령 상한으로 계산합니다.`);
-      d.bcr = ordBcr ?? law.bcr; d.far = ordFar ?? law.farMax;
-      d.basis = ordSource || '국토계획법 시행령 상한';
-      if (s.flags.includes('dupa')) {
-        if (num(s.dupaBcr) != null || num(s.dupaFar) != null) {
-          if (num(s.dupaBcr) != null) d.bcr = num(s.dupaBcr);
-          if (num(s.dupaFar) != null) d.far = num(s.dupaFar);
-          d.basis = '지구단위계획(사용자 입력)';
-        } else {
-          out.warnings.push('지구단위계획구역입니다. 결정도서의 건폐율·용적률(기준/허용/상한)을 입력하면 우선 적용됩니다.');
-        }
+      let aBcr = ordBcr ?? law.bcr, aFar = ordFar ?? law.farMax;
+      let aBasis = ordSource ? `${ordSource} 상한` : '국토계획법 시행령 상한';
+      if (s.flags.includes('dupa') && (num(s.dupaBcr) != null || num(s.dupaFar) != null)) {
+        if (num(s.dupaBcr) != null) aBcr = num(s.dupaBcr);
+        if (num(s.dupaFar) != null) aFar = num(s.dupaFar);
+        aBasis = '지구단위계획(입력값)';
       }
+      d.autoBcr = aBcr; d.autoFar = aFar; d.autoBasis = aBasis;
+      // 사용자 수정값 (구버전 호환: site.ordBcr/ordFar)
+      const uBcr = num(p.bcr) ?? num(s.ordBcr), uFar = num(p.far) ?? num(s.ordFar);
+      d.bcr = uBcr ?? aBcr; d.far = uFar ?? aFar;
+      d.userBcr = uBcr != null; d.userFar = uFar != null;
+      d.basis = d.userBcr || d.userFar ? `사용자 수정 (자동값: ${aBasis})` : aBasis;
+      if (!ordSource && !d.userBcr && !d.userFar)
+        out.warnings.push(`건폐율·용적률을 국토계획법 상한으로 적용했습니다. ${d.urbanOrdinance || '해당 시·군 도시계획조례'}의 값을 확인해 수정하세요.`);
+      if (d.bcr > law.bcr) out.warnings.push(`적용 건폐율 ${d.bcr}%가 법령 상한 ${law.bcr}%를 초과합니다(완화 근거 확인).`);
+      if (d.far > law.farMax) out.warnings.push(`적용 용적률 ${d.far}%가 법령 상한 ${law.farMax}%를 초과합니다(완화 근거 확인).`);
+      if (s.flags.includes('dupa') && num(s.dupaBcr) == null && num(s.dupaFar) == null)
+        out.warnings.push('지구단위계획구역입니다. 결정도서의 건폐율·용적률을 대지 탭에 입력하면 우선 적용됩니다.');
       if (siteArea) {
         d.maxBuildingArea = round(siteArea * d.bcr / 100);
         d.maxGfaAbove = round(siteArea * d.far / 100);
@@ -50,21 +58,34 @@ AP.Review = {
     }
     out.density = d;
 
-    /* ── 2. 계획 규모(입력값이 없으면 최대 규모로 추정) ─────── */
-    const est = {};
-    const gfaAboveIn = num(p.gfaAbove), floorsAboveIn = num(p.floorsAbove), floorsBelowIn = num(p.floorsBelow);
-    est.gfaAbove = gfaAboveIn ?? d.maxGfaAbove ?? null;
-    est.gfaAboveEstimated = gfaAboveIn == null;
-    est.floorsAbove = floorsAboveIn ?? (d.maxGfaAbove && d.maxBuildingArea ? Math.ceil(d.maxGfaAbove / d.maxBuildingArea) : null);
-    est.floorsAboveEstimated = floorsAboveIn == null;
-    est.floorsBelow = floorsBelowIn ?? 0;
-    est.depth = num(p.depth) ?? (est.floorsBelow ? round(est.floorsBelow * 3.6 + 1.5, 1) : 0);
-    est.depthEstimated = num(p.depth) == null && est.floorsBelow > 0;
-    est.gfaTotal = num(p.gfaTotal) ?? (est.gfaAbove != null ? round(est.gfaAbove + est.floorsBelow * (siteArea || 0) * 0.7) : null);
-    est.gfaTotalEstimated = num(p.gfaTotal) == null;
-    est.height = num(p.height) ?? (est.floorsAbove ? round(est.floorsAbove * 3.3, 1) : null);
+    /* ── 2. 계획 규모 — 최대 규모를 자동값으로, 사용자가 수정하면 그 값 ─────── */
+    const est = {}, auto = {};
+    const fh = num(p.floorHeight) ?? 3.3;
+    const hLimit = num(s.heightLimit);
+    auto.floorHeight = 3.3;
+    auto.floorsAbove = d.maxGfaAbove && d.maxBuildingArea ? Math.ceil(d.maxGfaAbove / d.maxBuildingArea - 1e-9) : null;
+    if (auto.floorsAbove && hLimit) auto.floorsAbove = Math.min(auto.floorsAbove, Math.max(1, Math.floor(hLimit / fh)));
+    est.floorsAbove = num(p.floorsAbove) ?? auto.floorsAbove;
+    auto.height = est.floorsAbove ? round(est.floorsAbove * fh, 1) : null;
+    if (auto.height && hLimit) auto.height = Math.min(auto.height, hLimit);
+    est.height = num(p.height) ?? auto.height;
+    auto.gfaAbove = d.maxGfaAbove != null ? round(Math.min(d.maxGfaAbove, est.floorsAbove && d.maxBuildingArea ? est.floorsAbove * d.maxBuildingArea : d.maxGfaAbove)) : null;
+    est.gfaAbove = num(p.gfaAbove) ?? auto.gfaAbove;
+    auto.floorsBelow = 0;
+    est.floorsBelow = num(p.floorsBelow) ?? 0;
+    auto.depth = est.floorsBelow ? round(est.floorsBelow * 3.6 + 1.5, 1) : 0;
+    est.depth = num(p.depth) ?? auto.depth;
+    auto.gfaTotal = est.gfaAbove != null ? round(est.gfaAbove + est.floorsBelow * (siteArea || 0) * 0.7) : null;
+    est.gfaTotal = num(p.gfaTotal) ?? auto.gfaTotal;
+    est.floorsAboveEstimated = num(p.floorsAbove) == null;
     est.heightEstimated = num(p.height) == null;
+    est.gfaAboveEstimated = num(p.gfaAbove) == null;
+    est.depthEstimated = num(p.depth) == null && est.floorsBelow > 0;
+    est.gfaTotalEstimated = num(p.gfaTotal) == null;
+    est.auto = auto;
     out.scale = est;
+    const gfaAboveIn = num(p.gfaAbove);
+    if (hLimit && est.height > hLimit) out.warnings.push(`건축물 높이 ${est.height}m가 높이 제한 ${hLimit}m를 초과합니다.`);
 
     // 계획안 적합성
     if (d.maxGfaAbove && gfaAboveIn != null && gfaAboveIn > d.maxGfaAbove)

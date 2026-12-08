@@ -48,6 +48,7 @@ node server/server.js  # http://localhost:8787
 ```
 index.html, css/style.css
 js/data/zones.js      용도지역·지역지구·용도 매트릭스·지자체
+js/data/sigungu.js    시·군·구 목록과 조례 제정 권한(도시계획·건축·주차)
 js/data/rules.js      버전 관리되는 법규 DB
 js/data/processes.js  인허가·설계·공사 행위 카탈로그(기본 기간·선후행)
 js/engine/law.js      기준일·조항 고정에 따른 버전 선택

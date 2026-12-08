@@ -156,3 +156,12 @@ textarea { width: 100%; font-family: ui-monospace, Menlo, Consolas, monospace; f
   .g-row, .gantt.editable .g-row { grid-template-columns: 160px 60px 60px 0 1fr; }
   .g-date { display: none; }
 }
+
+/* 자동값 / 사용자 수정값 입력칸 */
+.fld.auto input { color: #5b6476; background: #f7f8fa; font-style: italic; }
+.fld.user input { border-color: var(--cus); background: #faf7ff; font-weight: 600; }
+.fld .tag, .tag { font-style: normal; font-size: 10px; background: #eef0f3; color: var(--muted); border-radius: 6px; padding: 0 5px; }
+.fld .reset { font-size: 11px; color: var(--cus); padding: 0 4px; }
+.fld .hint { font-size: 11px; color: var(--muted); }
+.fld > em { bottom: auto; top: 29px; }
+.fld .big { font-size: 18px; padding: 4px 0; }
