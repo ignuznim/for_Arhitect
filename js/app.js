@@ -218,6 +218,16 @@
     </section>`;
   }
 
+  /* 용도 선택지: 해당 용도지역에서 건축할 수 없는 용도(X)는 빼고, 조례·조건부(C)는 표시 */
+  function useOptions(zone, selected) {
+    return AP.USES.map((x) => {
+      const st = zone ? AP.useStatus(zone.code, x.code) : '';
+      if (st === 'X' && x.code !== selected) return '';
+      const tag = st === 'C' ? ' (조례·조건부)' : st === 'X' ? ' (불허 — 변경 필요)' : '';
+      return `<option value="${x.code}" ${selected === x.code ? 'selected' : ''}>${x.name}${tag}</option>`;
+    }).join('');
+  }
+
   /* 2. 법규 검토 */
   function viewReview(p) {
     const r = AP.Review.run(p);
@@ -243,10 +253,11 @@
         ${autoInput(p, 'plan.depth', r.scale.auto.depth, { label: '최대 굴착깊이', unit: 'm', hint: '지하층당 3.6m + 1.5m 가정' })}
       </div>
       <h3 class="mt">용도</h3>
+      <p class="muted small">${r.zone ? `${esc(r.zone.name)}에서 건축할 수 없는 용도는 선택지에서 제외했습니다(${AP.USES.filter((x) => AP.useStatus(r.zone.code, x.code) === 'X').map((x) => esc(x.name)).join(', ') || '없음'}).` : '대지 탭에서 용도지역을 선택하면 건축할 수 없는 용도가 선택지에서 빠집니다.'}</p>
       <table class="tbl uses">
         <thead><tr><th>용도</th><th>바닥면적(㎡)</th><th>가능 여부</th><th></th></tr></thead>
         <tbody>${(pl.uses || []).map((u, i) => `<tr>
-          <td><select data-use-i="${i}" data-k="use"><option value="">선택</option>${AP.USES.map((x) => `<option value="${x.code}" ${u.use === x.code ? 'selected' : ''}>${x.name}</option>`).join('')}</select></td>
+          <td><select data-use-i="${i}" data-k="use"><option value="">선택</option>${useOptions(r.zone, u.use)}</select></td>
           <td><input type="number" data-use-i="${i}" data-k="area" value="${esc(u.area)}"></td>
           <td>${u.use && r.zone ? badge(AP.useStatus(r.zone.code, u.use)) : ''}</td>
           <td><button class="ghost" data-act="del-use" data-i="${i}">삭제</button></td></tr>`).join('')}
