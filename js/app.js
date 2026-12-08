@@ -81,7 +81,7 @@
     sel.innerHTML = AP.Store.projects().map((x) => `<option value="${x.id}" ${x.id === p.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('');
     document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === state.tab || (state.tab === 'report' && b.dataset.tab === 'review')));
     const view = $('#view');
-    const fn = { project: viewProject, site: viewSite, review: viewReview, report: viewReport, schedule: viewSchedule, checklist: viewChecklist, lawdb: viewLawDB, settings: viewSettings }[state.tab];
+    const fn = { project: viewProject, site: viewSite, review: viewReview, report: viewReport, schedule: viewSchedule, checklist: viewChecklist, records: viewRecords, lawdb: viewLawDB, settings: viewSettings }[state.tab];
     view.innerHTML = fn(p);
     document.body.classList.toggle('report-mode', state.tab === 'report');
   }
@@ -381,7 +381,29 @@
         ${ganttHTML(sched, false)}
         <p class="small muted">착수 ${sched.start} → 사용승인 ${AP.Schedule.addWeeks(sched.start, sched.totalWeeks)} (총 ${sched.totalWeeks}주)</p>
       </section>
+      ${reportProgress(p, r, sched)}
     </article>`;
+  }
+
+  /* 보고서: 단계별 업무 현황 · 미결 협의 */
+  function reportProgress(p, r, sched) {
+    const ck = AP.Checklist.build(p, r, sched);
+    const rec = AP.Records.state(p);
+    const open = AP.Records.open(p);
+    const sn = Object.fromEntries(ck.stages.map((x) => [x.id, x.name]));
+    const touched = ck.summary.done || ck.summary.doing || rec.entries.length;
+    if (!touched) return '';
+    const tot = AP.Records.costTotals(p);
+    return `<section class="card">
+      <h3>10. 단계별 업무 현황</h3>
+      <table class="tbl small"><thead><tr><th>단계</th><th>기간</th><th>진행</th><th>미결 기록</th><th>다음 할 일</th></tr></thead><tbody>
+      ${ck.stages.filter((x) => x.included).map((x) => {
+        const next = x.items.find((i) => i.judge === 'required' && i.status !== 'done' && i.status !== 'skip');
+        return `<tr><td>${esc(x.name)}</td><td>${x.start.slice(2)} ~ ${x.end.slice(2)}</td><td>${x.done}/${x.total}</td><td>${AP.Records.open(p, x.id).length || ''}</td><td>${next ? esc(next.title) : x.total ? '완료' : ''}</td></tr>`;
+      }).join('')}</tbody></table>
+      ${open.length ? `<h4 class="mt">미결 보완·협의 사항</h4><ul class="small">${open.map((e) => `<li>[${esc(sn[e.stage] || '')}] ${esc(AP.Records.typeName(e.type))} — ${esc(e.text)}${e.due ? ` (기한 ${esc(e.due)})` : ''}</li>`).join('')}</ul>` : ''}
+      ${rec.costs.length ? `<p class="small">인허가 비용: 예상 ${tot.plan.toLocaleString('ko-KR')}원 · 확정 ${tot.fixed.toLocaleString('ko-KR')}원 · 납부 ${tot.paid.toLocaleString('ko-KR')}원</p>` : ''}
+    </section>`;
   }
 
   /* 3. 일정표 */
@@ -496,7 +518,7 @@
         <div class="ck-head" data-ck-toggle="${esc(sg.id)}">
           <i class="dot" style="background:${color}"></i>
           <b>${esc(sg.name)}</b>
-          ${sg.current ? '<b class="badge cus">진행 기간</b>' : ''}${sg.overdue ? `<b class="badge req">기한 경과 ${sg.overdue}</b>` : ''}${done ? '<b class="badge ok">완료</b>' : ''}
+          ${sg.current ? '<b class="badge cus">진행 기간</b>' : ''}${AP.Records.open(p, sg.id).length ? `<b class="badge chk">미결 기록 ${AP.Records.open(p, sg.id).length}</b>` : ''}${sg.overdue ? `<b class="badge req">기한 경과 ${sg.overdue}</b>` : ''}${done ? '<b class="badge ok">완료</b>' : ''}
           <span class="small muted">${sg.start.slice(2)} ~ ${sg.end.slice(2)}</span>
           <span class="grow"></span>
           <span class="mini-track"><i style="width:${sg.total ? Math.round(sg.done / sg.total * 100) : 0}%"></i></span>
@@ -520,6 +542,7 @@
         <div class="stat"><span>완료 단계</span><b>${sm.stagesDone}/${sm.stages}</b></div>
         <div class="stat"><span>진행중 항목</span><b>${sm.doing}</b></div>
         <div class="stat ${sm.overdue ? 'bad' : ''}"><span>기한 경과</span><b>${sm.overdue}</b></div>
+        <div class="stat"><span>미결 협의 기록</span><b>${AP.Records.open(p).length}</b></div>
         <div class="grow"></div>
         <div class="seg">${[['all', '전체'], ['open', '미완료'], ['required', '필요 항목']].map(([k, n]) => `<button class="${f === k ? 'on' : ''}" data-act="ck-filter" data-f="${k}">${n}</button>`).join('')}</div>
         <label class="chk small"><input type="checkbox" data-act-chk="ck-na" ${state.ckShowNA ? 'checked' : ''}> 해당 없음 보기</label>
@@ -532,6 +555,102 @@
     ${excluded.length ? `<section class="card no-print"><h3>일정에 없는 단계</h3>
       <p class="muted small">법규 검토상 해당 없음·검토 필요로 판정되어 일정에서 빠진 단계입니다. 필요하면 일정에 넣으세요. 체크리스트도 함께 생깁니다.</p>
       <div class="chips-row">${excluded.map((x) => `<button class="ghost" data-act="ck-include" data-id="${esc(x.id)}">＋ ${esc(x.name)} ${x.status === 'check' ? '<b class="badge chk">검토</b>' : ''}</button>`).join('')}</div></section>` : ''}`;
+  }
+
+  /* 5. 협의·기록·비용 */
+  function viewRecords(p) {
+    const rec = AP.Records.state(p);
+    const r = AP.Review.run(p);
+    const sched = AP.Schedule.build(p, r);
+    const ck = AP.Checklist.build(p, r, sched);
+    const stages = ck.stages.filter((x) => x.included);
+    const stName = Object.fromEntries(ck.stages.map((x) => [x.id, x.name]));
+    const open = AP.Records.open(p), over = AP.Records.overdue(p);
+    const tot = AP.Records.costTotals(p);
+    const f = state.recFilter || 'all';
+    const entries = rec.entries
+      .filter((e) => (f === 'open' ? open.includes(e) : f === 'supp' ? e.type === 'supp' : true))
+      .slice().sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+    const won = (v) => (v ? Number(v).toLocaleString('ko-KR') + '원' : '-');
+    const sel = (list, v, attrs, empty) => `<select ${attrs}>${empty != null ? `<option value="">${empty}</option>` : ''}${list.map(([k, n]) => `<option value="${esc(k)}" ${v === k ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>`;
+    const contactsOpt = rec.contacts.map((c) => [c.id, [c.org, c.name].filter(Boolean).join(' ') || '(이름 없음)']);
+    const cands = AP.Records.costCandidates(p, ck);
+    return `
+    <section class="card">
+      <h2>협의 · 기록 · 비용</h2>
+      <p class="muted small">관계기관 보완 요청, 심의·협의 의견, 회의·통화, 결정사항을 단계별로 기록하고 조치 기한을 관리합니다. 미결 건수는 단계별 체크리스트와 보고서에도 표시됩니다.</p>
+      <div class="ck-summary">
+        <div class="stat"><span>미결 기록</span><b>${open.length}</b></div>
+        <div class="stat ${over.length ? 'bad' : ''}"><span>조치 기한 경과</span><b>${over.length}</b></div>
+        <div class="stat"><span>협의처</span><b>${rec.contacts.length}</b></div>
+        <div class="stat"><span>비용(예상 / 확정 / 납부)</span><b>${won(tot.plan)}</b> <small>${won(tot.fixed)} / ${won(tot.paid)}</small></div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h3>기록</h3>
+      <div class="rec-form">
+        <input type="date" id="rDate" value="${AP.today()}">
+        ${sel(AP.Records.TYPES.map((t) => [t.id, t.name]), 'supp', 'id="rType"')}
+        ${sel(stages.map((x) => [x.id, x.name]), (stages.find((x) => x.current) || {}).id || 'permit', 'id="rStage"')}
+        ${sel(contactsOpt, '', 'id="rContact"', '협의처')}
+        <input id="rText" placeholder="내용 (예: 소방서 — 피난계단 전실 면적 보완)">
+        <input type="date" id="rDue" title="조치 기한">
+        <button class="primary" data-act="rec-add">기록 추가</button>
+      </div>
+      <div class="row gap"><div class="seg">${[['all', '전체'], ['open', '미결'], ['supp', '보완 요청']].map(([k, n]) => `<button class="${f === k ? 'on' : ''}" data-act="rec-filter" data-f="${k}">${n}</button>`).join('')}</div>
+        <span class="grow"></span><button data-act="rec-csv">CSV</button></div>
+      ${entries.length ? `<div class="rec-list">
+        <div class="rec-row rec-headrow"><span>일자</span><span>구분</span><span>단계</span><span>협의처</span><span>내용</span><span>조치 기한</span><span>조치 결과</span><span>상태</span><span></span></div>
+        ${entries.map((e) => `<div class="rec-row ${e.status === 'done' ? 'done' : ''} ${open.includes(e) && e.due && e.due < AP.today() ? 'late' : ''}">
+          <input type="date" value="${esc(e.date)}" data-rec="entries" data-id="${e.id}" data-k="date">
+          ${sel(AP.Records.TYPES.map((t) => [t.id, t.name]), e.type, `data-rec="entries" data-id="${e.id}" data-k="type"`)}
+          ${sel(ck.stages.map((x) => [x.id, x.name]), e.stage, `data-rec="entries" data-id="${e.id}" data-k="stage"`)}
+          ${sel(contactsOpt, e.contact, `data-rec="entries" data-id="${e.id}" data-k="contact"`, '-')}
+          <input value="${esc(e.text)}" data-rec="entries" data-id="${e.id}" data-k="text">
+          <input type="date" value="${esc(e.due)}" data-rec="entries" data-id="${e.id}" data-k="due">
+          <input value="${esc(e.result)}" placeholder="조치 내용" data-rec="entries" data-id="${e.id}" data-k="result">
+          ${sel([['open', '미결'], ['done', '완료']], e.status || 'open', `data-rec="entries" data-id="${e.id}" data-k="status"`)}
+          <button class="x" data-act="rec-del" data-list="entries" data-id="${e.id}" title="삭제">×</button>
+        </div>`).join('')}</div>` : '<p class="muted small">기록이 없습니다.</p>'}
+    </section>
+
+    <section class="card">
+      <h3>협의처 연락처</h3>
+      ${rec.contacts.length ? `<table class="tbl rec-tbl"><thead><tr><th>기관·부서</th><th>담당자</th><th>전화</th><th>이메일</th><th>관련 단계</th><th>메모</th><th></th></tr></thead><tbody>
+        ${rec.contacts.map((c) => `<tr>
+          <td><input value="${esc(c.org)}" placeholder="예: ○○구청 건축과" data-rec="contacts" data-id="${c.id}" data-k="org"></td>
+          <td><input value="${esc(c.name)}" data-rec="contacts" data-id="${c.id}" data-k="name"></td>
+          <td><input value="${esc(c.tel)}" data-rec="contacts" data-id="${c.id}" data-k="tel"></td>
+          <td><input value="${esc(c.email)}" data-rec="contacts" data-id="${c.id}" data-k="email"></td>
+          <td>${sel(ck.stages.map((x) => [x.id, x.name]), c.stage, `data-rec="contacts" data-id="${c.id}" data-k="stage"`, '-')}</td>
+          <td><input value="${esc(c.memo)}" data-rec="contacts" data-id="${c.id}" data-k="memo"></td>
+          <td><button class="x" data-act="rec-del" data-list="contacts" data-id="${c.id}" title="삭제">×</button></td></tr>`).join('')}</tbody></table>` : '<p class="muted small">등록된 협의처가 없습니다.</p>'}
+      <div class="row gap"><button data-act="contact-add">＋ 협의처 추가</button>
+        ${['건축과(인허가)', '소방서(예방과)', '도시계획과', '교통행정과', '하수과·상수도사업소', '도로관리과'].map((n) => `<button class="ghost small" data-act="contact-add" data-org="${n}">＋ ${n}</button>`).join('')}</div>
+    </section>
+
+    <section class="card">
+      <h3>인허가 비용</h3>
+      <p class="muted small">부담금·세금·용역비 단가는 지자체와 시점마다 달라 자동으로 계산하지 않습니다. 프로젝트에 해당하는 항목을 불러온 뒤 고지서·견적 금액을 입력하세요.</p>
+      ${rec.costs.length ? `<table class="tbl rec-tbl"><thead><tr><th>항목</th><th>구분</th><th>단계</th><th>예상 금액(원)</th><th>확정 금액(원)</th><th>일자</th><th>상태</th><th>메모</th><th></th></tr></thead><tbody>
+        ${rec.costs.map((c) => `<tr class="${c.status === 'paid' ? 'paid' : ''}">
+          <td><input value="${esc(c.name)}" data-rec="costs" data-id="${c.id}" data-k="name"></td>
+          <td><input value="${esc(c.kind)}" data-rec="costs" data-id="${c.id}" data-k="kind" style="width:6em"></td>
+          <td>${sel(ck.stages.map((x) => [x.id, x.name]), c.stage, `data-rec="costs" data-id="${c.id}" data-k="stage"`, '-')}</td>
+          <td><input type="number" value="${esc(c.plan)}" data-rec="costs" data-id="${c.id}" data-k="plan" class="num"></td>
+          <td><input type="number" value="${esc(c.fixed)}" data-rec="costs" data-id="${c.id}" data-k="fixed" class="num"></td>
+          <td><input type="date" value="${esc(c.date)}" data-rec="costs" data-id="${c.id}" data-k="date"></td>
+          <td>${sel(AP.Records.COST_STATUS.map((x) => [x.id, x.name]), c.status || 'plan', `data-rec="costs" data-id="${c.id}" data-k="status"`)}</td>
+          <td><input value="${esc(c.memo)}" data-rec="costs" data-id="${c.id}" data-k="memo"></td>
+          <td><button class="x" data-act="rec-del" data-list="costs" data-id="${c.id}" title="삭제">×</button></td></tr>`).join('')}
+        <tr class="hl"><td colspan="3"><b>합계</b></td><td class="num"><b>${won(tot.plan)}</b></td><td class="num"><b>${won(tot.fixed)}</b></td><td colspan="4" class="small">납부 완료 ${won(tot.paid)}</td></tr>
+        </tbody></table>` : '<p class="muted small">등록된 비용 항목이 없습니다.</p>'}
+      <div class="row gap wrap">
+        ${cands.length ? `<button class="primary" data-act="cost-load">해당 비용 항목 불러오기 (${cands.length})</button><span class="small muted">${cands.map((c) => esc(c.name)).join(', ')}</span>` : '<span class="small muted">불러올 비용 항목이 더 없습니다.</span>'}
+        <button data-act="cost-add">＋ 직접 추가</button>
+      </div>
+    </section>`;
   }
 
   /* 법규 DB */
@@ -636,6 +755,11 @@
       if (t.dataset.bind === 'site.region') p.site.sigungu = '';
       save(p); return render();
     }
+    if (t.dataset.rec) {
+      const row = AP.Records.state(p)[t.dataset.rec].find((x) => x.id === t.dataset.id);
+      if (row) { row[t.dataset.k] = t.value; save(p); }
+      return render();
+    }
     if (t.dataset.ck) {
       const st = AP.Checklist.state(p);
       const it = (st.items[t.dataset.ck] = st.items[t.dataset.ck] || {});
@@ -708,6 +832,34 @@
       case 'to-latest': p.law.mode = 'latest'; p.law.pins = {}; save(p); toast('모든 조항을 최신 법규로 갱신했습니다.'); render(); break;
       case 'lookup': await lookupAddress(p); break;
       case 'pick-addr': await pickAddress(p, state.addrResults[+b.dataset.i]); break;
+      case 'rec-filter': state.recFilter = b.dataset.f; render(); break;
+      case 'rec-add': {
+        const text = $('#rText').value.trim();
+        if (!text) return toast('내용을 입력하세요.');
+        AP.Records.state(p).entries.push({ id: 'r_' + AP.uid(), date: $('#rDate').value || AP.today(), type: $('#rType').value, stage: $('#rStage').value,
+          contact: $('#rContact').value, text, due: $('#rDue').value, result: '', status: 'open' });
+        save(p); render(); break;
+      }
+      case 'rec-del': {
+        if (!confirm('삭제할까요?')) return;
+        const st = AP.Records.state(p);
+        st[b.dataset.list] = st[b.dataset.list].filter((x) => x.id !== b.dataset.id);
+        save(p); render(); break;
+      }
+      case 'contact-add': AP.Records.state(p).contacts.push({ id: 'k_' + AP.uid(), org: b.dataset.org || '', name: '', tel: '', email: '', stage: '', memo: '' }); save(p); render(); break;
+      case 'cost-add': AP.Records.state(p).costs.push({ id: 'm_' + AP.uid(), name: '', kind: '', stage: '', plan: '', fixed: '', date: '', status: 'plan', memo: '' }); save(p); render(); break;
+      case 'cost-load': {
+        const r = AP.Review.run(p); const ck = AP.Checklist.build(p, r, AP.Schedule.build(p, r));
+        const st = AP.Records.state(p);
+        for (const c of AP.Records.costCandidates(p, ck)) st.costs.push({ id: 'm_' + AP.uid(), key: c.key, name: c.name, kind: c.kind, stage: c.stage, plan: '', fixed: '', date: '', status: 'plan', memo: '' });
+        save(p); toast('비용 항목을 불러왔습니다. 금액을 입력하세요.'); render(); break;
+      }
+      case 'rec-csv': {
+        const st = AP.Records.state(p); const r = AP.Review.run(p); const ck = AP.Checklist.build(p, r, AP.Schedule.build(p, r));
+        const sn = Object.fromEntries(ck.stages.map((x) => [x.id, x.name])); const cn = Object.fromEntries(st.contacts.map((c) => [c.id, [c.org, c.name].filter(Boolean).join(' ')]));
+        const rows = [['일자', '구분', '단계', '협의처', '내용', '조치 기한', '조치 결과', '상태']].concat(st.entries.map((e) => [e.date, AP.Records.typeName(e.type), sn[e.stage] || '', cn[e.contact] || '', e.text, e.due, e.result, e.status === 'done' ? '완료' : '미결']));
+        download(`${p.name}_협의기록.csv`, '\ufeff' + rows.map((x) => x.map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\n'), 'text/csv'); break;
+      }
       case 'ck-filter': state.ckFilter = b.dataset.f; render(); break;
       case 'ck-csv': { const r = AP.Review.run(p); download(`${p.name}_허가체크리스트.csv`, AP.Checklist.toCSV(AP.Checklist.build(p, r, AP.Schedule.build(p, r))), 'text/csv'); break; }
       case 'ck-add': {

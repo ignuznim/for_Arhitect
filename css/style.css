@@ -201,3 +201,17 @@ textarea { width: 100%; font-family: ui-monospace, Menlo, Consolas, monospace; f
 .mini-track i { display: block; height: 100%; background: var(--ok); }
 .chips-row { display: flex; flex-wrap: wrap; gap: 6px; }
 @media print { .ck-stage { break-inside: auto; } .ck-head { padding: 8px 0; } .ck-body { padding: 0; } .caret { display: none; } }
+
+/* 협의·기록·비용 */
+.rec-form { display: grid; grid-template-columns: 140px 130px 190px 160px minmax(0,1fr) 140px auto; gap: 6px; margin-bottom: 8px; }
+.rec-list { border-top: 1px solid var(--line); }
+.rec-row { display: grid; grid-template-columns: 132px 118px 170px 140px minmax(0,1.4fr) 132px minmax(0,1fr) 80px 22px; gap: 6px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.rec-row input, .rec-row select, .rec-tbl input, .rec-tbl select, .rec-form input, .rec-form select { font-size: 13px; padding: 5px 6px; width: 100%; }
+.rec-headrow { font-size: 12px; color: var(--muted); font-weight: 600; }
+.rec-row.done { opacity: .6; }
+.rec-row.late input[data-k=due] { border-color: var(--req); color: var(--req); }
+.rec-tbl td { padding: 4px; }
+.rec-tbl tr.paid td { background: #f3fbf7; }
+input.num, td.num { text-align: right; }
+button.small { font-size: 12px; padding: 4px 8px; }
+@media (max-width: 1000px) { .rec-form, .rec-row { grid-template-columns: 1fr 1fr; } .rec-headrow { display: none; } }

@@ -262,6 +262,8 @@ AP.Review = {
     if (cls.multiuse) reasons.push('다중이용 건축물');
     if (cls.special) reasons.push('특수구조 건축물');
     if ((est.floorsAbove || 0) >= 16) reasons.push('16층 이상');
+    if (cls.multiuse || cls.metroPermit || (est.gfaTotal || 0) >= 10000 || ['녹지', '관리', '농림', '자연환경보전'].includes(zone && zone.group))
+      set('prior', 'check', '대규모·심의 대상·비도시지역 — 허가 전 사전결정으로 건축 가능 여부 확인 검토(건축법 제10조)');
     if (reasons.length) set('archreview', 'required', reasons.join(', '));
     else if (cls.semi) set('archreview', 'check', '준다중이용 건축물 — 조례상 심의 대상 여부 확인');
     if (s.region === 'seoul' && res.archreview) {

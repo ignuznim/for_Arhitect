@@ -147,7 +147,7 @@ AP.CHECK_STATUS = [
     { id: 'pmt.road', stage: 'permit', title: '도로 점용·연결 허가 협의', basis: '도로법 제52조, 제61조', when: () => C },
     { id: 'pmt.deemed', stage: 'permit', title: '의제 처리 인허가 목록 확인(개발행위·산지·농지 등)', basis: '건축법 제11조 제5항',
       when: (c) => (['devact', 'sanji', 'nongji'].some((x) => c.proc(x)) ? R : null) },
-    { id: 'pmt.supplement', stage: 'permit', title: '부서별 보완 요청 대응' },
+    { id: 'pmt.supplement', stage: 'permit', title: '부서별 보완 요청 대응', detail: '5. 협의·기록 탭에 보완 요청을 기록하면 미결 건수가 표시됩니다' },
     { id: 'pmt.fee', stage: 'permit', title: '등록면허세 납부·국민주택채권 매입', basis: '지방세법 / 주택도시기금법' },
     { id: 'pmt.issue', stage: 'permit', title: '허가서 수령·허가 조건 확인' },
     { id: 'pmt.validity', stage: 'permit', title: '착공 기한 관리(허가일부터 2년, 공장 3년)', basis: '건축법 제11조 제7항' },
@@ -196,6 +196,24 @@ AP.CHECK_STATUS = [
       when: (c) => (c.r.zone && ['녹지', '관리', '농림', '자연환경보전'].includes(c.r.zone.group) && c.r.siteArea >= 1650 ? C : null) },
     { id: 'cmp.trafficcharge', stage: 'completion', title: '교통유발부담금 대상 여부(사용승인 후 매년)', basis: '도시교통정비 촉진법 제36조', verify: true,
       when: (c) => (sc(c).gfaTotal >= 1000 && !(c.p.plan.uses || []).every((u) => AP.isHousing(u.use)) ? C : null) },
+
+    /* ── 사전결정 ── */
+    { id: 'pri.need', stage: 'prior', title: '사전결정 신청 필요성 검토(사업 리스크·토지 매입 전 확인 등)', basis: '건축법 제10조' },
+    { id: 'pri.docs', stage: 'prior', title: '사전결정 신청서·간략 설계도서 작성', basis: '건축법 시행규칙 제4조' },
+    { id: 'pri.deemed', stage: 'prior', title: '함께 의제받을 인허가(개발행위·산지·농지·하천점용) 결정', basis: '건축법 제10조 제6항', when: (c) => (['devact', 'sanji', 'nongji'].some((x) => c.proc(x)) ? R : C) },
+    { id: 'pri.result', stage: 'prior', title: '사전결정 통지 수령·조건 확인' },
+    { id: 'pri.deadline', stage: 'prior', title: '통지일부터 2년 이내 건축허가 신청(기한 관리)', basis: '건축법 제10조 제9항' },
+
+    /* ── 도서별 세부 확인 (중간설계) ── */
+    { id: 'drw.site', stage: 'permitdesign', title: '배치도 표기 확인', detail: '대지경계·건축선·인접대지 이격거리, 도로 너비·접도 길이, 주차구획·진출입, 조경·공개공지 위치, 정북 일조선, 지반 레벨' },
+    { id: 'drw.area', stage: 'permitdesign', title: '면적표 확인', detail: '층별·용도별 바닥면적, 건축면적, 용적률 산정 연면적(지하·주차·피난안전구역 제외분), 건폐율·용적률 계산' },
+    { id: 'drw.plan', stage: 'permitdesign', title: '평면도 표기 확인', detail: '실명·실면적, 방화구획선, 직통·피난계단 보행거리, 장애인 편의시설, 승강기, 주차 동선' },
+    { id: 'drw.section', stage: 'permitdesign', title: '입면도·단면도 표기 확인', detail: '건축물 높이·층고·반자높이, 일조 사선, 지표면 산정, 외벽 마감재료(난연 등급), 지하 굴착 깊이' },
+    { id: 'drw.consistency', stage: 'permitdesign', title: '도서 간 정합성(면적·높이·층수·주차대수)', detail: '설계개요·면적표·도면·구조·소방·에너지 도서의 수치 일치' },
+
+    /* ── 심의도서 세부 (건축심의) ── */
+    { id: 'drw.review', stage: 'archreview', title: '심의도서 구성 확인', detail: '설계개요, 대지 현황·주변 분석, 배치·평면·입면·단면, 조감도·투시도, 외부공간·조경, 교통·피난 동선, 관련 법규 검토표' },
+    { id: 'arch.prev', stage: 'archreview', title: '이전 심의·지적사항 이행 여부(재심의 시)', when: () => C },
   ];
   AP.CHECK_ITEMS = items;
 })();
