@@ -270,6 +270,8 @@
       <div class="row gap">
         <label class="chk"><input type="checkbox" data-bind="plan.special" ${pl.special ? 'checked' : ''}> 특수구조 건축물(장스팬·캔틸레버 등)</label>
         <label class="chk"><input type="checkbox" data-bind="plan.landChange" ${pl.landChange ? 'checked' : ''}> 토지형질변경 수반</label>
+        <label class="chk"><input type="checkbox" data-bind="plan.demolish" ${pl.demolish ? 'checked' : ''}> 기존 건축물 해체</label>
+        <label class="chk"><input type="checkbox" data-bind="plan.forSale" ${pl.forSale ? 'checked' : ''}> 분양 예정</label>
       </div>
     </section>
     <div class="row gap"><button class="primary" data-act="report">보고서 보기 · 인쇄</button><button data-tab-go="schedule">일정표로 →</button></div>
@@ -341,7 +343,7 @@
       <h3>7. 필요 인허가 · 심의 · 평가</h3>
       <table class="tbl">
         <thead><tr><th>행위</th><th>판정</th><th>근거</th></tr></thead>
-        <tbody>${r.processes.filter((x) => x.status !== 'na' && !['predesign', 'schematic', 'permitdesign', 'detail', 'construction'].includes(x.id)).map((x) =>
+        <tbody>${r.processes.filter((x) => x.status !== 'na' && !['predesign', 'schematic', 'permitdesign', 'detail', 'tender', 'construction', 'maintenance'].includes(x.id)).map((x) =>
           `<tr><td>${esc(AP.processById(x.id).name)}</td><td>${badge(x.status)}</td><td class="small">${esc(x.reason)}</td></tr>`).join('')}</tbody>
       </table>
     </section>

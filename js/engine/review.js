@@ -212,7 +212,7 @@ AP.Review = {
     const s = project.site, p = project.plan, est = r.scale, zone = r.zone, cls = r.cls;
     const res = {};
     const set = (id, status, reason) => { res[id] = { id, status, reason }; };
-    const always = ['predesign', 'schematic', 'permitdesign', 'permit', 'detail', 'start', 'construction', 'completion'];
+    const always = ['predesign', 'schematic', 'permitdesign', 'permit', 'detail', 'tender', 'start', 'construction', 'completion', 'registration'];
     always.forEach((id) => set(id, 'required', '기본 절차'));
     const permit = res.permit;
     if (cls.metroPermit) permit.reason = '특별시장·광역시장 허가 대상(21층 이상 또는 연면적 10만㎡ 이상)';
@@ -278,6 +278,22 @@ AP.Review = {
       const rs = val('review.seoul');
       if (est.floorsBelow >= rs.excavFloorsBelow || est.depth >= rs.excavDepth) set('excavreview', 'check', '지하 2층 이상 또는 굴착 10m 이상 — 굴토 심의 대상 여부 확인');
     } else if (est.depth >= 10) set('excavreview', 'check', '깊은 굴착 — 지자체 굴토 심의 여부 확인');
+
+    // 재해영향평가 · 교육환경평가
+    if ((r.siteArea || 0) >= 5000) set('disaster', 'check', `대지면적 ${Math.round(r.siteArea).toLocaleString()}㎡ — 소규모 재해영향평가 대상 여부 확인(자연재해대책법)`);
+    if (s.flags.includes('edu')) {
+      if ((est.floorsAbove || 0) >= 21 || (est.gfaTotal || 0) >= 100000) set('eduenv', 'required', '교육환경보호구역 안 21층 이상 또는 연면적 10만㎡ 이상');
+    }
+    // 주택건설사업계획승인
+    const isHousingPlan = (p.uses || []).some((u) => u.use === 'apt' || u.use === 'mh');
+    const units = num(p.units) || 0;
+    if (isHousingPlan && units >= 30) set('housingplan', 'check', `공동주택 ${units}세대 — 주택법 사업계획승인 대상 여부 확인(30세대, 유형에 따라 50세대 이상). 대상이면 건축허가 행위를 제외`);
+    else if (isHousingPlan && !units) set('housingplan', 'check', '공동주택 — 세대수를 입력하면 사업계획승인 대상 여부를 판단');
+    // 해체 · 분양 · 유지관리
+    if (p.demolish) set('demolition', 'required', '기존 건축물 해체(사용자 지정)');
+    if (p.forSale) set('sale', 'required', '분양 예정(사용자 지정)');
+    else if (isHousingPlan && units >= 30) set('sale', 'check', '공동주택 — 분양 시 입주자모집공고 승인');
+    set('maintenance', 'check', '준공 후 업무 — 필요하면 일정에 포함');
 
     // 공사기간
     res.construction.duration = AP.estimateConstructionWeeks(est.floorsAbove, est.floorsBelow);
