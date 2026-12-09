@@ -86,4 +86,58 @@ AP.DXF = {
     finish();
     return { layers, ents };
   },
+
+  /* DXF 쓰기(R12 ASCII). 레이어 이름·문자는 영문/숫자만(한글 인코딩 문제 방지)
+   * layers: [{ name, color(ACI) }]
+   * ents: { t: 'poly', l, pts: [[x,y,z?]], closed, elev, thick, d3 } | { t: 'text', l, x, y, z, h, s } */
+  write(layers, ents) {
+    const o = [];
+    const g = (c, v) => o.push(String(c), typeof v === 'number' ? (Number.isInteger(v) ? String(v) : v.toFixed(4)) : String(v));
+    g(0, 'SECTION'); g(2, 'HEADER'); g(9, '$ACADVER'); g(1, 'AC1009'); g(9, '$INSUNITS'); g(70, 6); g(0, 'ENDSEC');
+    g(0, 'SECTION'); g(2, 'TABLES');
+    g(0, 'TABLE'); g(2, 'LTYPE'); g(70, 1); g(0, 'LTYPE'); g(2, 'CONTINUOUS'); g(70, 0); g(3, 'Solid line'); g(72, 65); g(73, 0); g(40, 0); g(0, 'ENDTAB');
+    g(0, 'TABLE'); g(2, 'LAYER'); g(70, layers.length);
+    for (const L of layers) { g(0, 'LAYER'); g(2, L.name); g(70, 0); g(62, L.color || 7); g(6, 'CONTINUOUS'); }
+    g(0, 'ENDTAB'); g(0, 'ENDSEC');
+    g(0, 'SECTION'); g(2, 'ENTITIES');
+    for (const e of ents) {
+      if (e.t === 'text') {
+        g(0, 'TEXT'); g(8, e.l); g(10, e.x); g(20, e.y); g(30, e.z || 0); g(40, e.h || 1); g(1, e.s);
+        continue;
+      }
+      if (!e.pts || e.pts.length < 2) continue;
+      g(0, 'POLYLINE'); g(8, e.l); g(66, 1); g(10, 0); g(20, 0); g(30, e.d3 ? 0 : e.elev || 0);
+      if (e.thick) g(39, e.thick);
+      g(70, (e.closed ? 1 : 0) | (e.d3 ? 8 : 0));
+      for (const q of e.pts) { g(0, 'VERTEX'); g(8, e.l); g(10, q[0]); g(20, q[1]); g(30, e.d3 ? q[2] || 0 : e.elev || 0); if (e.d3) g(70, 32); }
+      g(0, 'SEQEND'); g(8, e.l);
+    }
+    g(0, 'ENDSEC'); g(0, 'EOF');
+    return o.join('\r\n') + '\r\n';
+  },
+
+  /* 따로 떨어진 선분들을 끝점끼리 이어 폴리라인으로 */
+  chain(segs, tol = 1e-3) {
+    const key = (x, y) => `${Math.round(x / tol)},${Math.round(y / tol)}`;
+    const ends = new Map(), used = new Uint8Array(segs.length);
+    segs.forEach((s, i) => { for (const k of [key(s[0], s[1]), key(s[2], s[3])]) { if (!ends.has(k)) ends.set(k, []); ends.get(k).push(i); } });
+    const out = [];
+    for (let i = 0; i < segs.length; i++) {
+      if (used[i]) continue;
+      used[i] = 1;
+      const line = [[segs[i][0], segs[i][1]], [segs[i][2], segs[i][3]]];
+      for (const dir of [1, 0]) {
+        for (;;) {
+          const end = dir ? line[line.length - 1] : line[0];
+          const nx = (ends.get(key(end[0], end[1])) || []).find((j) => !used[j]);
+          if (nx == null) break;
+          used[nx] = 1;
+          const s = segs[nx], a = key(s[0], s[1]) === key(end[0], end[1]) ? [s[2], s[3]] : [s[0], s[1]];
+          if (dir) line.push(a); else line.unshift(a);
+        }
+      }
+      out.push(line);
+    }
+    return out;
+  },
 };

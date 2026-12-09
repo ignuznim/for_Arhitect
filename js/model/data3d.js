@@ -23,6 +23,10 @@ AP.M3 = (() => {
     { id: 'site',     name: '대상지',        color: '#c0392b', on: true },
     { id: 'boundary', name: '행정경계',      color: '#9a7fb0', on: false },
     { id: 'other',    name: '기타·미분류',    color: '#a0a4aa', on: false },
+    { id: 'plan',     name: '계획 매스',      color: '#eeeeea', on: true },
+    { id: 'envelope', name: '일조 사선 허용 범위', color: '#1f4e79', on: false },
+    { id: 'shade',    name: '일영(동지)',     color: '#3d5a8a', on: true },
+    { id: 'design',   name: '설계 모델',      color: '#f2f2ef', on: true },
     { id: 'ignore',   name: '사용 안 함',     color: '#cccccc', on: false },
   ];
   const catById = (id) => CATS.find((c) => c.id === id);

@@ -447,6 +447,28 @@ body.tab-model main { flex: 1; min-height: 0; max-width: none; padding: 0; }
 .m3-layermap table { margin: 4px 0 0; }
 .m3-layermap td { padding: 3px 6px; }
 .m3-layermap select { height: 22px; font-size: 11px; width: 100%; }
+.m3-kv, .m3-res { width: 100%; border-collapse: collapse; border-top: 1px solid var(--line); margin-top: 6px; }
+.m3-kv th, .m3-kv td, .m3-res th, .m3-res td { border-bottom: 1px solid var(--line); padding: 5px 0; text-align: left; vertical-align: top; font-size: 12px; line-height: 1.45; font-variant-numeric: tabular-nums; }
+.m3-kv th { width: 72px; color: var(--ink-2); font-weight: 400; }
+.m3-res th { color: var(--ink-2); font-weight: 400; white-space: nowrap; padding-right: 6px; }
+.m3-res thead th { color: var(--muted); font-size: 11px; background: var(--subtle); padding: 3px 0; }
+.m3-res td { padding-right: 6px; }
+.m3-res td small { display: block; color: var(--muted); font-size: 11px; }
+.m3-res td:last-child { padding-right: 0; text-align: right; }
+.m3-res .badge { margin-left: 0; }
+.m3-u { position: relative; display: block; }
+.m3-u em { position: absolute; right: 7px; top: 50%; transform: translateY(-50%); font-style: normal; color: var(--muted); font-size: 11px; pointer-events: none; }
+.m3-u input { padding-right: 24px; }
+.m3-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.m3-togs { display: flex; flex-wrap: wrap; gap: 2px 14px; margin: 4px 0 2px; }
+.m3-views { width: 100%; border-collapse: collapse; margin-top: 8px; border-top: 1px solid var(--line); }
+.m3-views td { border-bottom: 1px solid var(--line); padding: 3px 0; font-size: 12px; font-variant-numeric: tabular-nums; }
+.m3-views td:last-child { text-align: right; width: 24px; }
+.m3-views .link { border: 0; background: none; padding: 0; height: auto; color: var(--accent); font-size: 12px; cursor: pointer; text-align: left; }
+.m3-views .link:hover { text-decoration: underline; }
+.m3-lg-sh { display: grid; gap: 3px; margin-bottom: 8px; }
+.m3-lg-sh span { display: flex; align-items: center; gap: 6px; color: var(--ink-2); }
+.m3-lg-sh i { width: 14px; height: 10px; display: inline-block; opacity: .85; }
 .m3-sheets { display: flex; flex-wrap: wrap; gap: 4px; }
 .m3-sheets code { font: 12px/1 ui-monospace, Menlo, Consolas, monospace; padding: 5px 6px; border: 1px solid var(--line-2); cursor: pointer; background: var(--surface); font-variant-numeric: tabular-nums; }
 .m3-sheets code:hover { border-color: var(--accent); color: var(--accent); }
@@ -525,3 +547,20 @@ body.tab-model main { flex: 1; min-height: 0; max-width: none; padding: 0; }
 .addr-drop li.on { background: var(--accent-bg); box-shadow: inset 2px 0 0 var(--accent); }
 .addr-drop li div + div { color: var(--ink-2); font-size: 12px; }
 .addr-drop .tag { display: inline-block; width: 40px; text-align: center; margin-right: 8px; }
+
+/* 도면 목록 · 발행 */
+.dwg-tbl td { padding: 3px 6px; }
+.dwg-tbl input, .dwg-tbl select { height: 26px; font-size: 12px; width: 100%; }
+.dwg-tbl input[type=checkbox] { width: auto; height: auto; }
+.dwg-tbl td:nth-child(1) { width: 26px; text-align: center; }
+.dwg-tbl td:nth-child(2) { width: 92px; }
+.dwg-tbl td:nth-child(3) { width: 84px; }
+.dwg-tbl td:nth-child(5) { width: 72px; }
+.dwg-tbl td:nth-child(6) { width: 64px; }
+.dwg-tbl td:nth-child(7) { width: 92px; }
+.dwg-tbl td:nth-child(8) { width: 40px; }
+.dwg-tbl td:nth-child(9) { width: 88px; white-space: nowrap; }
+.dwg-tbl tr.st-done td { color: var(--muted); }
+.dwg-tbl tr.st-done input:not([type=checkbox]) { color: var(--ink-2); }
+.dwg-form { grid-template-columns: 140px 110px minmax(0, 1.4fr) minmax(0, 1fr) auto; }
+@media (max-width: 900px) { .dwg-form { grid-template-columns: 1fr 1fr; } .dwg-tbl { display: block; overflow-x: auto; } }

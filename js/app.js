@@ -85,7 +85,7 @@
     $('#pageTitle').textContent = state.tab === 'report' ? '법규 검토 보고서' : nav ? nav.textContent.replace(nav.querySelector('i').textContent, '') : '';
     $('#ctx').innerHTML = contextBar(p);
     const view = $('#view');
-    const fn = { project: viewProject, site: viewSite, model: viewModel, review: viewReview, report: viewReport, schedule: viewSchedule, checklist: viewChecklist, records: viewRecords, lawdb: viewLawDB, settings: viewSettings }[state.tab];
+    const fn = { project: viewProject, site: viewSite, model: viewModel, review: viewReview, report: viewReport, schedule: viewSchedule, checklist: viewChecklist, records: viewRecords, drawings: viewDrawings, lawdb: viewLawDB, settings: viewSettings }[state.tab];
     view.innerHTML = fn(p);
     document.body.classList.toggle('tab-model', state.tab === 'model');
     if (state.focusAddr) {
@@ -693,6 +693,100 @@
     </section>`;
   }
 
+
+  /* 도면 목록 · 발행 (중간설계~) */
+  function viewDrawings(p) {
+    const D = AP.Drawings, d = D.state(p), m = d.meta, r = AP.Review.run(p);
+    const sel = state.dwgSel = state.dwgSel || new Set();
+    for (const id of [...sel]) if (!d.sheets.some((s) => s.id === id)) sel.delete(id);
+    const f = state.dwgFilter || 'all';
+    const list = d.sheets.filter((s) => f === 'all' || s.disc === f);
+    const opt = (arr, v) => arr.map(([k, n]) => `<option value="${esc(k)}" ${String(v) === String(k) ? 'selected' : ''}>${esc(n)}</option>`).join('');
+    const cnt = Object.fromEntries(D.STATUS.map((x) => [x.id, d.sheets.filter((s) => s.status === x.id).length]));
+    const discs = D.DISC.filter((x) => d.sheets.some((s) => s.disc === x.id));
+    const metaIn = (k, label, ph = '') => `<label class="fld"><span>${label}</span><input data-bind="dwg.meta.${k}" value="${esc(m[k])}" placeholder="${esc(ph)}"></label>`;
+    const usesAuto = (r.planUses || []).map((u) => u.name).join(', ');
+    return `
+    <section class="card">
+      <h2>현황</h2>
+      <div class="ck-summary">
+        <div class="stat"><span>도면</span><b>${d.sheets.length}</b> <small>장</small></div>
+        ${D.STATUS.map((x) => `<div class="stat"><span>${x.name}</span><b>${cnt[x.id]}</b></div>`).join('')}
+        <div class="stat"><span>발행</span><b>${d.issues.length}</b> <small>회</small></div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h3>표제란 · 개요 정보</h3>
+      <div class="grid4">
+        ${metaIn('office', '설계사무소')}
+        ${metaIn('architect', '건축사(설계자)')}
+        ${metaIn('projNo', '프로젝트 번호', '예: 2026-012')}
+        <label class="fld"><span>설계 단계</span><select data-bind="dwg.meta.stage">${opt(D.STAGES.map((x) => [x.id, x.name]), m.stage)}</select></label>
+        ${metaIn('structure', '구조', '예: 철근콘크리트조')}
+        ${metaIn('mainUse', '주용도', usesAuto || '예: 제2종 근린생활시설')}
+        <label class="fld"><span>건축면적(계획)</span><input type="number" step="any" data-bind="dwg.meta.ba" value="${esc(m.ba)}" placeholder="${esc(p.plan.buildingArea || '')}"><em>㎡</em></label>
+      </div>
+      <p class="small muted">표제란과 건축개요 시트에 들어갑니다. 건축면적은 비우면 3D 탭 [법규 검토에 반영] 값을 씁니다.</p>
+      <div class="row gap"><button data-act="dwg-print-ov">건축개요 시트 인쇄 (A3)</button><button data-act="dwg-print-list" ${d.sheets.length ? '' : 'disabled'}>도면 목록표 인쇄 (A3)</button></div>
+    </section>
+
+    <section class="card">
+      <h3>도면 목록</h3>
+      <div class="row gap wrap">
+        <select id="dwgStage">${opt(D.STAGES.map((x) => [x.id, `${x.name}까지`]), m.stage)}</select>
+        <button class="${d.sheets.length ? '' : 'primary'}" data-act="dwg-std">표준 도면 구성 추가</button>
+        <button data-act="dwg-add">＋ 도면 추가</button>
+        <span class="grow"></span>
+        ${d.sheets.length ? `<div class="seg">${[['all', '전체'], ...discs.map((x) => [x.id, x.name])].map(([k, n]) => `<button class="${f === k ? 'on' : ''}" data-act="dwg-filter" data-f="${k}">${n}</button>`).join('')}</div>
+        <button data-act="dwg-csv">CSV</button>` : ''}
+      </div>
+      ${list.length ? `<table class="tbl dwg-tbl"><thead><tr>
+          <th><input type="checkbox" data-dwgsel-all ${list.every((s) => sel.has(s.id)) ? 'checked' : ''} title="모두 선택"></th>
+          <th>분야</th><th>도면번호</th><th>도면명</th><th>축척</th><th>크기</th><th>상태</th><th class="num">Rev</th><th>최종 발행</th><th>비고</th><th></th></tr></thead><tbody>
+        ${list.map((s) => `<tr class="${sel.has(s.id) ? 'hl' : ''} st-${s.status}">
+          <td><input type="checkbox" data-dwgsel="${s.id}" ${sel.has(s.id) ? 'checked' : ''}></td>
+          <td><select data-dwg="${s.id}" data-k="disc">${opt(D.DISC.map((x) => [x.id, `${x.id} ${x.name}`]), s.disc)}</select></td>
+          <td><input value="${esc(s.no)}" data-dwg="${s.id}" data-k="no" class="dwg-no"></td>
+          <td><input value="${esc(s.title)}" data-dwg="${s.id}" data-k="title"></td>
+          <td><input value="${esc(s.scale)}" data-dwg="${s.id}" data-k="scale" class="dwg-sc"></td>
+          <td><select data-dwg="${s.id}" data-k="size">${opt(D.SIZES.map((x) => [x, x]), s.size)}</select></td>
+          <td><select data-dwg="${s.id}" data-k="status">${opt(D.STATUS.map((x) => [x.id, x.name]), s.status)}</select></td>
+          <td class="num">${s.rev == null ? '<span class="muted">-</span>' : `<b title="${esc((s.revs || []).map((v) => `Rev.${v.rev} ${v.date} ${v.desc}`).join('\n'))}">${s.rev}</b>`}</td>
+          <td class="num small">${esc(D.lastIssue(s)) || '<span class="muted">-</span>'}</td>
+          <td><input value="${esc(s.note)}" data-dwg="${s.id}" data-k="note"></td>
+          <td><button class="x" data-act="dwg-del" data-id="${s.id}" title="삭제">×</button></td></tr>`).join('')}
+      </tbody></table>` : `<p class="muted small">도면이 없습니다. 설계 단계를 고르고 [표준 도면 구성 추가]를 누르면 층수(02 법규 검토 기준)에 맞춘 도면 목록을 만듭니다.</p>`}
+    </section>
+
+    <section class="card">
+      <h3>도면 발행</h3>
+      <div class="rec-form dwg-form">
+        <input type="date" id="isDate" value="${AP.today()}">
+        <select id="isPurpose">${opt(D.PURPOSE.map((x) => [x, x]), state.isLast ? state.isLast.purpose : '검토용')}</select>
+        <input id="isTo" value="${esc(state.isLast ? state.isLast.to : '')}" placeholder="수신처 (예: ○○구청 건축과, 구조 협력사)">
+        <input id="isNote" placeholder="메모 (예: 1차 보완 반영)">
+        <button class="primary" data-act="dwg-issue" ${sel.size ? '' : 'disabled'}>선택 도면 발행 (${sel.size}장)</button>
+      </div>
+      <p class="small muted">발행하면 선택한 도면의 리비전이 올라가고(최초 0), 송부서로 인쇄할 수 있는 기록이 남습니다.</p>
+      ${d.issues.length ? `<table class="tbl"><thead><tr><th>발행일</th><th>목적</th><th>수신처</th><th>도면</th><th>메모</th><th></th></tr></thead><tbody>
+        ${d.issues.map((x) => `<tr><td class="num">${esc(x.date)}</td><td>${esc(x.purpose)}</td><td>${esc(x.to || '-')}</td>
+          <td title="${esc(x.sheets.map((s) => `${s.no} ${s.title} Rev.${s.rev}`).join('\n'))}">${x.sheets.length}장 <span class="muted small">${esc(x.sheets.slice(0, 3).map((s) => s.no).join(', '))}${x.sheets.length > 3 ? ' …' : ''}</span></td>
+          <td>${esc(x.note)}</td>
+          <td class="row gap"><button class="small" data-act="dwg-print-tr" data-id="${x.id}">송부서</button><button class="x" data-act="dwg-unissue" data-id="${x.id}" title="발행 취소">×</button></td></tr>`).join('')}
+      </tbody></table>` : ''}
+    </section>`;
+  }
+
+  /* 인쇄용 시트를 새 창에서 열기 */
+  function openSheet(html) {
+    const w = window.open('', '_blank');
+    if (!w) return toast('팝업이 막혔습니다. 이 사이트의 팝업을 허용하세요.');
+    w.document.open(); w.document.write(html); w.document.close();
+    w.focus();
+    setTimeout(() => { try { w.print(); } catch (e) { /* 미리보기만 */ } }, 400);
+  }
+
   /* 법규 DB */
   function viewLawDB(p) {
     const checked = AP.Store.checked();
@@ -795,6 +889,17 @@
       if (t.dataset.bind === 'site.region') p.site.sigungu = '';
       save(p); return render();
     }
+    if (t.dataset.dwg) {
+      const s = AP.Drawings.state(p).sheets.find((x) => x.id === t.dataset.dwg);
+      if (s) { s[t.dataset.k] = t.value; if (t.dataset.k === 'no' || t.dataset.k === 'disc') AP.Drawings.sort(p.dwg); save(p); }
+      return render();
+    }
+    if (t.dataset.dwgsel != null || t.dataset.dwgselAll != null) {
+      const sel = state.dwgSel = state.dwgSel || new Set();
+      if (t.dataset.dwgsel) { if (t.checked) sel.add(t.dataset.dwgsel); else sel.delete(t.dataset.dwgsel); }
+      else { const f = state.dwgFilter || 'all'; for (const s of AP.Drawings.state(p).sheets) if (f === 'all' || s.disc === f) { if (t.checked) sel.add(s.id); else sel.delete(s.id); } }
+      return render();
+    }
     if (t.dataset.rec) {
       const row = AP.Records.state(p)[t.dataset.rec].find((x) => x.id === t.dataset.id);
       if (row) { row[t.dataset.k] = t.value; save(p); }
@@ -866,6 +971,35 @@
     const p = current();
     const act = b.dataset.act;
     switch (act) {
+      case 'dwg-std': {
+        const n = AP.Drawings.addStandard(p, $('#dwgStage').value, AP.Review.run(p));
+        save(p); toast(n ? `도면 ${n}장을 추가했습니다.` : '추가할 표준 도면이 없습니다(이미 있는 번호는 건너뜀).'); render(); break;
+      }
+      case 'dwg-add': {
+        const d = AP.Drawings.state(p), f = state.dwgFilter && state.dwgFilter !== 'all' ? state.dwgFilter : 'A';
+        d.sheets.push({ id: 'dw_' + AP.uid(), disc: f, no: `${f}-`, title: '', scale: '1/100', size: 'A1', status: 'todo', rev: null, revs: [], note: '' });
+        save(p); render(); break;
+      }
+      case 'dwg-del': {
+        const d = AP.Drawings.state(p), s = d.sheets.find((x) => x.id === b.dataset.id);
+        if (s && s.rev != null && !confirm(`${s.no} ${s.title}은(는) 발행 기록이 있습니다. 목록에서 지울까요?`)) break;
+        d.sheets = d.sheets.filter((x) => x.id !== b.dataset.id); save(p); render(); break;
+      }
+      case 'dwg-filter': state.dwgFilter = b.dataset.f; render(); break;
+      case 'dwg-csv': download(`${p.name}_도면목록.csv`, AP.Drawings.toCSV(p), 'text/csv'); break;
+      case 'dwg-print-list': openSheet(AP.Drawings.listSheet(p)); break;
+      case 'dwg-print-ov': openSheet(AP.Drawings.overviewSheet(p, AP.Review.run(p))); break;
+      case 'dwg-issue': {
+        const ids = [...(state.dwgSel || [])];
+        const rec = AP.Drawings.issue(p, ids, { date: $('#isDate').value, purpose: $('#isPurpose').value, to: $('#isTo').value.trim(), note: $('#isNote').value.trim() });
+        if (!rec) break;
+        state.isLast = { purpose: rec.purpose, to: rec.to };
+        state.dwgSel = new Set(); save(p); toast(`${rec.sheets.length}장을 ${rec.purpose}으로 발행했습니다.`); render(); break;
+      }
+      case 'dwg-unissue':
+        if (!confirm('이 발행 기록을 지우고 리비전을 되돌릴까요?')) break;
+        AP.Drawings.unissue(p, b.dataset.id); save(p); render(); break;
+      case 'dwg-print-tr': { const rec = AP.Drawings.state(p).issues.find((x) => x.id === b.dataset.id); if (rec) openSheet(AP.Drawings.transmittal(p, rec)); break; }
       case 'export': download(`${p.name}.json`, JSON.stringify(p, null, 2), 'application/json'); break;
       case 'duplicate': { const np = JSON.parse(JSON.stringify(p)); np.id = AP.uid(); np.name += ' (사본)'; np.createdAt = new Date().toISOString(); AP.Store.saveProject(np); state.projectId = np.id; render(); break; }
       case 'delete': if (confirm(`'${p.name}' 프로젝트를 삭제할까요?`)) { AP.Store.deleteProject(p.id); state.projectId = null; render(); } break;
