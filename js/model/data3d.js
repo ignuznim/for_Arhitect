@@ -221,7 +221,7 @@ AP.M3 = (() => {
     const inBox = (x, y, m = 0) => Math.abs(x - cx) <= R + m && Math.abs(y - cy) <= R + m;
     const layerCat = (l) => (set.layerMap && set.layerMap[l]) || classify(l);
     const out = { contours: [], spots: [], dem: [], lines: {}, buildings: [], parcels: [], warnings: [] };
-    if (raw.dem && set.terrainSrc !== 'dxf') {
+    if (raw.dem) {
       const d = raw.dem.pts;
       for (let i = 0; i < d.length; i += 3) { const [x, y] = P(d[i], d[i + 1]); if (inBox(x, y, 60)) out.dem.push([x - cx, y - cy, d[i + 2]]); }
     }
@@ -284,8 +284,10 @@ AP.M3 = (() => {
     out.vbuildings = vb;
     if (!out.contours.length && (raw.dxf || []).length) out.warnings.push('수치지형도에서 모형 범위 안의 등고선을 찾지 못했습니다. 레이어 분류나 좌표계를 확인하세요.');
     // 지형 기준: 수치지형도 등고선이 있으면 우선, 없으면 공개 표고
-    const useDxf = set.terrainSrc !== 'dem' && out.contours.some((c) => c.some((q) => q[2]));
+    const dxfOk = out.contours.some((c) => c.some((q) => q[2]));
+    const useDxf = dxfOk && (set.terrainSrc !== 'dem' || !out.dem.length);
     out.terrainSrc = useDxf ? 'dxf' : out.dem.length ? 'dem' : 'none';
+    if (set.terrainSrc === 'dxf' && !dxfOk && out.dem.length) out.warnings.push('수치지형도 등고선이 없어 공개 표고로 지형을 만들었습니다.');
     if (!useDxf) { out.dxfContours = out.contours; out.contours = []; }
     return out;
   }

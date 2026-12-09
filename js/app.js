@@ -791,7 +791,7 @@
       let v = t.type === 'checkbox' ? t.checked : t.value;
       if (t.dataset.auto != null && (v === '' || (t.dataset.auto !== '' && Number(v) === Number(t.dataset.auto)))) v = '';
       setPath(p, t.dataset.bind, v);
-      if (t.dataset.bind === 'site.address') detectPlace(p, v);
+      if (t.dataset.bind === 'site.address') { detectPlace(p, v); p.site.lon = p.site.lat = null; }   // 주소를 직접 고치면 위치는 다시 조회 전까지 미정
       if (t.dataset.bind === 'site.region') p.site.sigungu = '';
       save(p); return render();
     }
