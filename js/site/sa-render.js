@@ -597,8 +597,8 @@ AP.SARender = (() => {
     const lx = W - 300;
     // 맨 아래: 현황(실제 지형 + 건물 매스)
     const pjB = isoP(ox, baseY, k, k);
-    const z0 = g ? g.lo : 0;
-    const { svg: bottom, zAt } = baseBlock(C, ctx, E, g, ex, pjB, k, o, { faceBase: -24 / k });
+    const osm = ctx.osm;
+    const { svg: bottom, zAt } = baseBlock(C, ctx, E, g, ex, pjB, k, o, { faceBase: -24 / k, ghost: !!(o.ovf && o.ovf.mass) });
     // 분석 판(위→아래 순서로 정의, 아래→위로 그림)
     const plates = [];
     layers.forEach(({ an, res }, i) => {
@@ -695,7 +695,8 @@ AP.SARender = (() => {
       let zb = Infinity; for (const q of m.fp) zb = Math.min(zb, zAt(q)); if (!isFinite(zb)) zb = 0;
       for (const f of m.floors) for (const [a, b, c, d] of f.boxes) items.push({ ring: [[a, c], [b, c], [b, d], [a, d]], c: [(a + b) / 2, (c + d) / 2], zb: zb + f.z0, h: f.top - f.z0, kind: 'm' });
     }
-    items.sort((p, q) => (q.c[0] + q.c[1]) - (p.c[0] + p.c[1]) || p.zb - q.zb);
+    items.sort((p, q) => (opt.ghost ? (p.kind === 'm') - (q.kind === 'm') : 0) || (q.c[0] + q.c[1]) - (p.c[0] + p.c[1]) || p.zb - q.zb);
+    const gh = opt.ghost ? ' fill-opacity=".42" stroke-opacity=".5"' : '';
     const mc = { top: '#fdf3f1', a: tint(T.site, 0.62), b: tint(T.site, 0.45), line: shade(T.site, 0.25) };
     for (const b of items) {
       const r0 = G.clipPoly(b.ring, E); if (!r0) continue;
@@ -708,9 +709,9 @@ AP.SARender = (() => {
         const nx = c2[1] - a[1], ny = -(c2[0] - a[0]);
         if (nx + ny > 0) continue;
         const p = [pjB(a, b.zb), pjB(c2, b.zb), pjB(c2, b.zb + b.h), pjB(a, b.zb + b.h)];
-        walls += `<path d="M${p.map((q) => q.map(n1).join(' ')).join('L')}Z" fill="${isM ? (nx < ny ? mc.a : mc.b) : nx < ny ? '#e9e6e0' : '#d9d5ce'}" stroke="${ln}" stroke-width="${isM ? 0.45 : 0.3}"/>`;
+        walls += `<path d="M${p.map((q) => q.map(n1).join(' ')).join('L')}Z" fill="${isM ? (nx < ny ? mc.a : mc.b) : nx < ny ? '#e9e6e0' : '#d9d5ce'}" stroke="${ln}" stroke-width="${isM ? 0.45 : 0.3}"${isM ? '' : gh}/>`;
       }
-      bottom += walls + `<path d="${dPath(r, (q) => pjB(q, b.zb + b.h), true)}" fill="${isM ? mc.top : '#fbfaf7'}" stroke="${ln}" stroke-width="${isM ? 0.5 : 0.35}"/>`;
+      bottom += walls + `<path d="${dPath(r, (q) => pjB(q, b.zb + b.h), true)}" fill="${isM ? mc.top : '#fbfaf7'}" stroke="${ln}" stroke-width="${isM ? 0.5 : 0.35}"${isM ? '' : gh}/>`;
     }
     return { svg: bottom, zAt, pjD };
   }
@@ -944,12 +945,12 @@ AP.SARender = (() => {
       s += missingStamp(C, { status: 'none', missing: [ctx.site ? '용도지역·대지면적(01 대지)' : '대지 경계'] }, W / 2, 260, 380);
       return wrapSvg(C, W, 420, s, T.paper);
     }
-    const E = Math.max(60, Math.min(260, Math.sqrt(ctx.site.area) * 3 + m.height * 0.8));
+    const E = Math.max(50, Math.min(220, Math.sqrt(ctx.site.area) * 2.2 + m.height));
     const g = gridIso(ctx, E), relief = g ? g.hi - g.lo : 0, ex = 1;
     const isoW = 740, k = isoW / (4 * E * C30), ox = 60 + isoW / 2, oy = 130 + 2 * E * S30 * k + m.height * k + relief * k + 10;
     const pjB = isoP(ox, oy, k, k);
     const ovf = { mass: true, shade: !!(o.ovf && o.ovf.shade) };
-    const { svg } = baseBlock(C, ctx, E, g, ex, pjB, k, { ...o, ovf }, { faceBase: -12 / k });
+    const { svg } = baseBlock(C, ctx, E, g, ex, pjB, k, { ...o, ovf }, { faceBase: -12 / k, ghost: true });
     s += svg;
     // 높이 치수
     const top = m.height, q0 = m.fp.reduce((a, q) => (q[0] - q[1] > a[0] - a[1] ? q : a), m.fp[0]);
@@ -995,5 +996,13 @@ AP.SARender = (() => {
     return { svg, texts: reg };
   }
 
-  return { render, theme, DEF, mix, tint, shade, sym };
+  /* 지도만(테두리·제목 없이) — 3D 지형에 입힐 그림. Ev: 그림 반폭(m) */
+  function mapOnly(ctx, id, o, px, Ev) {
+    const T = theme(o.theme), C = Ctx({ T, text: o.text, reg: [] });
+    const an = AN().byId(id), res = AN().run(ctx, id, o);
+    const mv = mapView(C, ctx, an, res, { ...o, E: Ev, labels: false }, 0, 0, px, 'square');
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${px} ${px}" width="${px}" height="${px}" font-family="${FONT}"><defs>${C.defs.svg()}</defs>${mv.svg}</svg>`;
+  }
+
+  return { render, mapOnly, theme, DEF, mix, tint, shade, sym };
 })();

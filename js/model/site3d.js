@@ -1388,7 +1388,9 @@ function applyDrape() {
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  if (tm.geometry.attributes.normal) geo.setAttribute('normal', tm.geometry.attributes.normal.clone());
   geo.setIndex(idx);
+  if (!geo.attributes.normal) geo.computeVertexNormals();
   const tex = new THREE.CanvasTexture(sp.canvas);
   tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8;
   const mat = new THREE.MeshLambertMaterial({ map: tex, transparent: true, opacity: sp.opacity ?? 0.92, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, side: THREE.DoubleSide });

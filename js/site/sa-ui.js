@@ -16,6 +16,8 @@ AP.SiteStudio = (() => {
     { id: 'iso', ko: 'A 분해 등각', short: '분해 등각', note: '실제 지형·건물 위에 분석 판을 띄워 쌓습니다. 맨 아래 현황은 항상 들어갑니다.' },
     { id: 'terrain', ko: 'C 지형 분석', short: '지형', note: '등고선 덩어리, 실제 단면, 분해 소판 6장, 경사 분포.' },
     { id: 'compare', ko: '비교(2개)', short: '비교', note: '선택한 분석과 다른 분석 하나를 나란히 놓습니다.' },
+    { id: 'mass', ko: '매스 스터디', short: '매스', note: '대지와 주변 지형·건물 위에 계획 매스를 세우고, 켜면 동지 그늘 시간을 함께 봅니다.' },
+    { id: '3d', ko: '3D 모형', short: '3D', note: '지형·주변 건물 3D 모형. 왼쪽에서 고른 분석 지도를 지형 위에 입히고, 매스·그림자를 켜고 끕니다. 끌어서 돌리고, 휠로 확대합니다.' },
     { id: 'panel', ko: '전체 패널(A판)', short: '패널', note: '제목·핵심 결과·자료 + 분해 등각 + 원형 그리드를 한 장에 배치합니다.' },
   ];
   const PRESETS = {
@@ -36,9 +38,24 @@ AP.SiteStudio = (() => {
     s.eye = s.eye || 12; if (s.setback == null) s.setback = 2;
     s.paper = s.paper || 'A3'; s.orient = s.orient || 'landscape'; s.dpi = s.dpi || 200;
     s.zoom = s.zoom || 0;
+    s.ov = Object.assign({ mass: false, shade: false, env: false }, s.ov);
+    if (s.drape == null) s.drape = true;
     return s;
   }
   const opts = (s) => ({ E: +s.E, ci: s.ci ? +s.ci : null, eye: +s.eye, setback: +s.setback, theme: s.theme, text: s.text, hide: s.hide, isoIds: s.isoIds, gridIds: s.gridIds, title: s.title });
+  /* 매스·그늘 겹치기 옵션(프로젝트 p가 있어야 계산) */
+  function full(p, s) {
+    const o = opts(s), ctx = S.data, M = AP.SAMass;
+    if (!ctx || !M) return o;
+    const t = viewOf(s).type, any = s.ov.mass || s.ov.shade || s.ov.env;
+    if (!any && t !== 'mass') return o;
+    o.ovf = { ...s.ov };
+    o.massObj = M.mass(ctx, p);
+    o.shadeObj = s.ov.shade ? M.shade(ctx, p) : null;
+    o.ov = M.layers(ctx, p, s.ov);
+    if (t === 'mass') o.ov = M.layers(ctx, p, { ...s.ov, mass: true });
+    return o;
+  }
   function viewOf(s) {
     const an = A().byId(s.sel) || A().LIST[0];
     let t = s.type;
@@ -88,10 +105,13 @@ AP.SiteStudio = (() => {
         <div class="sa-tool">
           <div class="sa-seg">${TYPES.map((t) => `<button class="${s.type === t.id ? 'on' : ''}" data-sa="type" data-id="${t.id}">${t.short}</button>`).join('')}</div>
           <span class="grow"></span>
+          <div class="sa-ov" title="모든 유형 위에 겹쳐 봅니다"><span>겹쳐 보기</span>${[['mass', '매스'], ['env', '허용 높이'], ['shade', '동지 그림자']].filter(([k]) => !(view.type === '3d' && k === 'env')).map(([k, ko]) => `<button class="${s.ov[k] ? 'on' : ''}" data-sa="ov" data-k="${k}">${ko}</button>`).join('')}${view.type === '3d' ? `<button class="${s.drape ? 'on' : ''}" data-sa="drape" title="왼쪽에서 고른 분석 지도를 지형에 입힘">분석 입히기</button>` : ''}</div>
           <button data-sa="zoom" data-v="-1" title="축소">−</button><span class="sa-zoom">맞춤</span><button data-sa="zoom" data-v="1" title="확대">+</button><button data-sa="zoom" data-v="0" title="화면에 맞춤">⤢</button>
         </div>
         ${single && res && res.layers.length > 1 ? `<div class="sa-tool sa-tool2">${res.layers.map((l) => `<label class="sa-lay"><input type="checkbox" data-salay="${l.id}" ${s.hide[an.id] && s.hide[an.id][l.id] ? '' : 'checked'}> ${esc(l.ko)}</label>`).join('')}</div>` : ''}
         ${multi ? `<div class="sa-tool sa-tool2"><span class="muted">왼쪽 목록에서 ${s.type === 'grid' ? '원형 그리드에 넣을 항목(최대 9)' : '분해 등각에 쌓을 층(위→아래, 최대 7)'}을 눌러 넣고 뺍니다.</span>${s[multi].map((id, i) => `<span class="sa-tag">${i + 1}. ${esc(A().byId(id).ko)}<button class="sa-mini" data-sa="mv" data-list="${multi}" data-id="${id}" data-d="-1" title="앞으로">‹</button><button class="sa-mini" data-sa="mv" data-list="${multi}" data-id="${id}" data-d="1" title="뒤로">›</button></span>`).join('')}</div>` : ''}
+        ${view.type === '3d' ? `<div class="sa-stage sa-stage3d"><div class="m3 sa-m3 ${s.m3panel ? 'open' : ''}" id="sa3d"></div></div>
+        <div class="sa-tool sa-exp"><span class="muted">3D 모형 — 지형에 입힌 그림: ${s.drape ? esc(an.ko) : '없음'} · 매스·그림자는 위의 ‘겹쳐 보기’로 켜고 끕니다.</span><span class="grow"></span><button data-sa="m3panel" class="ghost">${s.m3panel ? '3D 설정 닫기' : '3D 설정 · 수치지형도 · 내보내기'}</button></div>` : `
         <div class="sa-stage" id="saStage"><div class="sa-canvas" id="saCanvas">${ctx ? '' : '<p class="muted">자료가 없습니다. 페이지 위의 [자료 받기]를 누르세요(01 대지 탭에서 주소·필지를 먼저 정하면 정확해집니다).</p>'}</div></div>
         <div class="sa-tool sa-exp">
           <span class="muted">내보내기</span>
@@ -101,7 +121,7 @@ AP.SiteStudio = (() => {
           <button data-sa="svg">SVG</button><button data-sa="png">PNG</button><button data-sa="pdf" title="인쇄 창에서 ‘PDF로 저장’ — 선·글자가 벡터로 저장됩니다">PDF</button>
           <span class="grow"></span>
           <button data-sa="all" class="ghost">17종 SVG 모두</button>
-        </div>
+        </div>`}
       </section>
       <aside class="sa-right">
         ${res && single ? `<div class="sa-info"><div class="sa-info-h"><i>${String(an.no).padStart(2, '0')}</i><b>${esc(an.ko)}</b><span>${esc(an.en)}</span></div>
@@ -112,12 +132,32 @@ AP.SiteStudio = (() => {
           <div class="sa-src">출처 · ${esc(srcOf(ctx, res))}</div></div>`
         : `<div class="sa-info"><div class="sa-info-h"><b>${esc(TYPES.find((t) => t.id === s.type).ko)}</b></div><p class="sa-hint">${esc(TYPES.find((t) => t.id === s.type).note || '')}</p></div>`}
         <div class="sa-nl"><input type="text" id="saNL" placeholder="말로 고치기 — 예: 교통을 주황색으로, 등고선 2m"><button data-sa="nl">적용</button></div>
+        ${s.ov.mass || s.ov.shade || s.ov.env || ['mass', '3d'].includes(view.type) ? massPanel(p, s) : ''}
         ${det(s, 'opt', '생성 옵션', optHtml, true)}
         ${det(s, 'style', '색 · 선 · 글자', styleHtml, false)}
         ${det(s, 'text', '글자 · 라벨 편집', `<div class="row gap"><input type="search" id="saTextQ" placeholder="찾기" class="sa-textq"><button class="sa-mini" data-sa="textReset" title="고친 글자를 모두 원래대로">원래대로</button></div><p class="sa-hint">그림 속 글자를 누르면 여기서 바로 고칠 수 있습니다.</p><div class="sa-texts" id="saTexts"></div>`, false)}
       </aside>
     </div>
   </div>`;
+  }
+  /* 매스 · 그림자 설정(3D 모형과 같은 p.model.plan / p.model.shade) */
+  function massPanel(p, s) {
+    const M = AP.SAMass; if (!M || !S.data) return '';
+    const pl = M.plan(p), sh = p.model.shade, m = M.mass(S.data, p);
+    const num = (k, ko, step = 1, unit = 'm') => `<label class="sa-f">${ko} <span><input type="number" step="${step}" data-sam="${k}" value="${pl[k]}"> ${unit}</span></label>`;
+    const ov = M.layers(S.data, p, { mass: true, shade: s.ov.shade });
+    const body = `
+      <div class="sa-seg sa-seg-s"><button class="${pl.mode === 'auto' ? 'on' : ''}" data-sa="mmode" data-v="auto">법정 최대</button><button class="${pl.mode !== 'auto' ? 'on' : ''}" data-sa="mmode" data-v="box">직접 입력</button></div>
+      ${pl.mode === 'auto' ? num('setback', '대지 경계 이격', 0.5) : num('w', '가로(동서)') + num('d', '세로(남북)') + num('floors', '층수', 1, '층') + num('rot', '회전', 5, '°') + num('dx', '동쪽 이동') + num('dy', '북쪽 이동')}
+      ${num('fh', '층고', 0.1)}
+      <label class="chk"><input type="checkbox" data-sam="sun" ${pl.sun ? 'checked' : ''}> 정북 일조 사선 적용</label>
+      ${m && m.floors.length ? `<table class="sa-facts">${ov.facts.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join('')}</table>` : '<p class="sa-hint">매스를 만들 수 없습니다 — 01 대지에서 용도지역·대지면적을 확인하세요.</p>'}
+      ${m && m.warn.length ? `<div class="sa-miss">${m.warn.map((w) => `<p>${esc(w)}</p>`).join('')}</div>` : ''}
+      <div class="sa-grp-s">동지 그림자 <select data-sas="target"><option value="plan" ${sh.target !== 'all' ? 'selected' : ''}>계획 매스만</option><option value="all" ${sh.target === 'all' ? 'selected' : ''}>매스 + 주변 건물</option></select>
+        <select data-sas="range">${[['9-15', '9–15시'], ['8-16', '8–16시'], ['10-14', '10–14시']].map(([v, t]) => `<option value="${v}" ${sh.range === v ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
+      ${m && m.floors.length ? '<button data-sa="mapply" class="ghost" title="02 법규 검토의 계획 개요(층수·건축면적·연면적·높이)에 넣습니다">이 매스를 법규 검토에 반영</button>' : ''}
+      <p class="sa-hint">계획 매스는 0.5m 격자 개략 계산이며, 3D 모형과 같은 설정을 함께 씁니다.</p>`;
+    return det(s, 'mass', '매스 스터디 · 그림자', body, true);
   }
   const stTxt = (r) => (r.status === 'none' ? '자료 부족' : (r.basis === 'model' ? '추정 모형' : r.basis === 'derived' ? '자료 기반 산출' : '공간정보') + (r.status === 'partial' ? ' · 일부 부족' : ''));
   const srcOf = (ctx, res) => (res.src || []).map((k) => (k === 'site' ? ctx.site && ctx.site.src : ctx.prov[k] && `${ctx.prov[k].src}${ctx.prov[k].at ? ' (' + String(ctx.prov[k].at).slice(0, 10) + ')' : ''}`)).filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(' · ') || '-';
@@ -126,17 +166,52 @@ AP.SiteStudio = (() => {
   function drawStage() {
     if (S.app && S.app.onState) S.app.onState();
     const p = S.app.current(), s = settings(p), ctx = S.data;
+    if (viewOf(s).type === '3d') return show3D(p, s);
+    hide3D();
     const cv = S.el && S.el.querySelector('#saCanvas');
     if (!cv || !ctx) return;
     const t0 = performance.now();
-    const out = R().render(ctx, viewOf(s), opts(s));
+    const out = R().render(ctx, viewOf(s), full(p, s));
     S.last = out.svg; S.texts = out.texts;
     cv.innerHTML = out.svg;
     fit();
     fillTexts();
     cv.dataset.ms = Math.round(performance.now() - t0);
   }
+  /* ── 3D 모형(같은 자리) ── */
+  function hide3D() {
+    if (!S.m3) return;
+    S.m3 = false;
+    if (AP.Site3D) { AP.Site3D.setDrape(null); AP.Site3D.unmount(); }
+  }
+  async function show3D(p, s) {
+    const host = S.el && S.el.querySelector('#sa3d'); if (!host) return;
+    const M = AP.SAMass; if (M) M.plan(p);
+    p.model.plan.on = !!s.ov.mass; p.model.shade.on = !!s.ov.shade;
+    S.app.save(p);
+    let M3;
+    try { M3 = await AP.loadSite3D(); } catch (err) { host.innerHTML = `<p class="muted" style="padding:16px">3D 모형을 불러오지 못했습니다: ${esc(err.message)}</p>`; return; }
+    if (!host.isConnected) return;
+    await M3.mount(host, p, { toast: S.app.toast, embed: true });
+    S.m3 = true;
+    drape(p, s);
+  }
+  async function drape(p, s) {
+    const ctx = S.data;
+    if (!AP.Site3D || !S.m3) return;
+    if (!s.drape || !ctx || !ctx.origin5186) return AP.Site3D.setDrape(null);
+    const Ev = Math.min(+s.E, (+(p.model && p.model.radius) || 250) + 30), px = 2048;
+    const svg = R().mapOnly(ctx, s.sel, opts(s), px, Ev);
+    const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+    try {
+      const img = new Image(); img.src = url; await img.decode();
+      const cv = document.createElement('canvas'); cv.width = cv.height = px;
+      cv.getContext('2d').drawImage(img, 0, 0, px, px);
+      if (S.m3) AP.Site3D.setDrape({ canvas: cv, E: Ev, origin5186: ctx.origin5186 });
+    } catch (e) { console.warn('drape', e); } finally { URL.revokeObjectURL(url); }
+  }
   function fit() {
+    if (!S.el) return;
     const p = S.app.current(), s = settings(p), st = S.el.querySelector('#saStage'), cv = S.el.querySelector('#saCanvas'), svg = cv && cv.querySelector('svg');
     if (!svg || !st) return;
     const vb = svg.viewBox.baseVal, availW = st.clientWidth - 24;
@@ -157,6 +232,8 @@ AP.SiteStudio = (() => {
     const p = S.app.current();
     const keep = S.el.querySelector('#saStage'), sx = keep ? keep.scrollLeft : 0, sy = keep ? keep.scrollTop : 0;
     const y = window.scrollY;
+    if (S.m3 && AP.Site3D) AP.Site3D.unmount();
+    S.m3 = false;
     S.el.innerHTML = html(p);
     drawStage();
     const st = S.el.querySelector('#saStage'); if (st) { st.scrollLeft = sx; st.scrollTop = sy; }
@@ -207,6 +284,10 @@ AP.SiteStudio = (() => {
     for (const t of TYPES) if (cmd.includes(t.ko.replace(/^[ABC] /, '')) && t.id !== 'auto') { s.type = t.id; done.push(`유형: ${t.ko}`); break; }
     if (/원형/.test(cmd) && /그리드|6|여섯|모아/.test(cmd)) { s.type = 'grid'; done.push('유형: 원형 그리드'); }
     if (/분해|엑스플|레이어/.test(cmd)) { s.type = 'iso'; done.push('유형: 분해 등각'); }
+    if (/매스|볼륨/.test(cmd)) { const off = /끄|숨|없애|빼/.test(cmd); s.ov.mass = !off; done.push(`매스 ${off ? '끔' : '켬'}`); if (/근접|크게|스터디/.test(cmd) && !off) { s.type = 'mass'; done.push('유형: 매스 스터디'); } }
+    if (/그림자|그늘|일영/.test(cmd)) { const off = /끄|숨|없애|빼/.test(cmd); s.ov.shade = !off; done.push(`동지 그림자 ${off ? '끔' : '켬'}`); }
+    if (/허용 ?높이|사선/.test(cmd)) { const off = /끄|숨|없애|빼/.test(cmd); s.ov.env = !off; done.push(`허용 높이 ${off ? '끔' : '켬'}`); }
+    if (/3d|3D|입체|모형/.test(cmd) && !/끄/.test(cmd)) { s.type = '3d'; done.push('유형: 3D 모형'); }
     const hit = A().LIST.find((x) => cmd.includes(x.ko.replace(/ · /g, '')) || cmd.includes(x.ko));
     if (hit && /보여|열어|선택/.test(cmd)) { s.sel = hit.id; done.push(`분석: ${hit.ko}`); }
     return done.length ? done : ['알아들은 명령이 없습니다. 예: “교통 분석을 주황색 계열로”, “수계를 더 강조”, “등고선 2m 간격”, “라벨 숨겨줘”, “범위 1.6km”'];
@@ -265,6 +346,11 @@ AP.SiteStudio = (() => {
     if (act === 'zoom') { const v = +b.dataset.v; const svg = S.el.querySelector('#saCanvas svg'); const cur = s.zoom || (svg ? +svg.getAttribute('width') / svg.viewBox.baseVal.width : 1); s.zoom = v === 0 ? 0 : Math.max(0.2, Math.min(4, cur * (v > 0 ? 1.25 : 0.8))); save(); return fit(); }
     if (act === 'regen') { S.data = await Dd().ctxOf(p); Dd().invalidate(p); S.data = await Dd().ctxOf(p); return render(); }
     if (act === 'nl' || act === 'nlex') { const inp = S.el.querySelector('#saNL'); const cmd = act === 'nlex' ? b.dataset.t : inp.value; if (!cmd.trim()) return; const msg = nl(p, cmd); save(); S.msg = '명령: ' + msg.join(' · '); return render(); }
+    if (act === 'ov') { s.ov[b.dataset.k] = !s.ov[b.dataset.k]; save(); return render(); }
+    if (act === 'drape') { s.drape = !s.drape; save(); return render(); }
+    if (act === 'm3panel') { s.m3panel = !s.m3panel; save(); const h = S.el.querySelector('#sa3d'); if (h) h.classList.toggle('open', s.m3panel); b.textContent = s.m3panel ? '3D 설정 닫기' : '3D 설정 · 수치지형도 · 내보내기'; return; }
+    if (act === 'mmode') { AP.SAMass.plan(p).mode = b.dataset.v; save(); return render(); }
+    if (act === 'mapply') { const m = AP.SAMass.mass(S.data, p); if (!m) return; AP.SAMass.apply(p, m); save(); return S.app.toast(`법규 검토에 반영: 지상 ${m.floors.length}층 · 건축면적 ${Math.round(m.ba)}㎡ · 연면적 ${Math.round(m.gfa)}㎡`); }
     if (act === 'textReset') { s.text = {}; save(); return drawStage(); }
     if (act === 'mv') { const L = s[b.dataset.list], i = L.indexOf(b.dataset.id), j = i + +b.dataset.d; if (j >= 0 && j < L.length) { [L[i], L[j]] = [L[j], L[i]]; save(); render(); } return; }
     if (act === 'panel') { s.type = 'panel'; save(); return render(); }
@@ -279,6 +365,8 @@ AP.SiteStudio = (() => {
     if (t.dataset.saft) { s.theme[t.dataset.saft] = t.type === 'checkbox' ? t.checked : +t.value; save(); return later(drawStage, 60); }
     if (t.dataset.saemph != null) { if (!t.dataset.saemph) return; s.theme.emph = s.theme.emph || {}; s.theme.emph[t.dataset.saemph] = +t.value; save(); return later(drawStage, 60); }
     if (t.dataset.sacol) { const k = t.dataset.sacol; if (k === 'site') s.theme.site = t.value; else { s.theme.cat = s.theme.cat || {}; s.theme.cat[k] = t.value; } save(); return later(drawStage, 60); }
+    if (t.dataset.sam) { const pl = AP.SAMass.plan(p), k = t.dataset.sam; pl[k] = t.type === 'checkbox' ? t.checked : +t.value; save(); return later(render, 200); }
+    if (t.dataset.sas) { AP.SAMass.plan(p); p.model.shade[t.dataset.sas] = t.value; save(); return render(); }
     if (t.dataset.salay) { const an = s.sel; s.hide[an] = s.hide[an] || {}; s.hide[an][t.dataset.salay] = !t.checked; save(); return drawStage(); }
   }
   function onInput(e) {
@@ -290,7 +378,7 @@ AP.SiteStudio = (() => {
   function drawStageKeepFocus() {
     const a = document.activeElement, tid = a && a.dataset && a.dataset.satext, pos = a && a.selectionStart;
     const p = S.app.current(), s = settings(p), cv = S.el.querySelector('#saCanvas');
-    const out = R().render(S.data, viewOf(s), opts(s)); S.last = out.svg; S.texts = out.texts; cv.innerHTML = out.svg; fit();
+    const out = R().render(S.data, viewOf(s), full(p, s)); S.last = out.svg; S.texts = out.texts; cv.innerHTML = out.svg; fit();
     if (tid) { const inp = S.el.querySelector(`[data-satext="${CSS.escape(tid)}"]`); if (inp) { inp.focus(); try { inp.setSelectionRange(pos, pos); } catch (_) { /* */ } } }
   }
   function onKey(e) { if (e.target.id === 'saNL' && e.key === 'Enter') { e.preventDefault(); const b = S.el.querySelector('[data-sa="nl"]'); if (b) b.click(); } }
@@ -328,7 +416,7 @@ AP.SiteStudio = (() => {
     render();
     return !!raw;   // 원자료가 없으면 페이지(sa-page.js)가 [자료 받기]를 바로 시작
   }
-  function unmount() { S.el = null; }
+  function unmount() { hide3D(); S.el = null; }
 
   return { mount, unmount, collect, nl, settings, viewOf, status: () => ({ status: S.status, busy: S.busy, ctx: S.data }), _S: S };
 })();

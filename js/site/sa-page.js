@@ -1,7 +1,7 @@
 /* 대지 분석 한 페이지 (계획설계 P1)
  *  예전의 P1 대지 분석 다이어그램 · P2 대지 분석·교통 · P3 대지 3D 모형·매스를 한 화면으로 합친다.
- *  머리: 프로젝트·주소·면적·범위 + 자료 상태 + [자료 받기](하나로) → 요약 지표 → 분석 다이어그램(P1 형식)
- *        → 3D 모형·매스(화면에 보일 때 불러옴) → 교통·상권·계획·SWOT(표)
+ *  머리: 프로젝트·주소·면적·범위 + 자료 상태 + [자료 받기](하나로) → 요약 지표
+ *  → 분석 다이어그램(겹쳐 보기: 매스·허용 높이·동지 그림자 / 유형: 평면…매스·3D) → 직접 조사 값·SWOT(접힘)
  *  각 칸은 원래 모듈(SiteStudio·Site3D·SiteInfo)이 그리고, 이 파일은 배치·자료 받기·상태 표시만 맡는다.
  */
 window.AP = window.AP || {};
@@ -9,7 +9,7 @@ window.AP = window.AP || {};
 AP.SitePage = (() => {
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const S = { el: null, app: null, busy: false, io: null };
-  const SECS = [['sp-dg', '분석 다이어그램'], ['sp-3d', '3D 모형 · 매스'], ['sp-tr', '교통 · 상권 · 계획']];
+  const SECS = [['sp-dg', '분석 다이어그램 · 매스 · 3D'], ['sp-tr', '직접 조사 값 · SWOT']];
   const siteLL = (p) => (p.site.lon && p.site.lat ? [+p.site.lon, +p.site.lat] : null);
 
   function chips() {
@@ -49,14 +49,6 @@ AP.SitePage = (() => {
     app.toast(bad ? '일부 자료를 받지 못했습니다. 위의 자료 상태를 확인하세요.' : '대지 분석 자료를 받았습니다.');
   }
 
-  function mount3D() {
-    const root = S.el && S.el.querySelector('#m3root');
-    if (!root || root.dataset.on) return;
-    root.dataset.on = '1';
-    AP.loadSite3D().then((M) => { if (root.isConnected) M.mount(root, S.app.current(), { toast: S.app.toast, embed: true }); })
-      .catch((err) => { root.innerHTML = `<p class="muted" style="padding:16px">3D 모형을 불러오지 못했습니다: ${esc(err.message)}</p>`; });
-  }
-
   async function mount(el, p, app) {
     S.el = el; S.app = { ...app, onState: () => head() };
     if (S.io) S.io.disconnect();
@@ -69,16 +61,15 @@ AP.SitePage = (() => {
       <div class="sp-head" id="spHead"></div>
       <nav class="sp-nav">${SECS.map(([id, ko]) => `<button data-sp="go" data-id="${id}">${ko}</button>`).join('')}</nav>
       <div class="sp-stats" id="spStats"></div>
-      <section class="sp-sec" id="sp-dg"><header><h2>분석 다이어그램</h2><p>같은 지도·같은 중심·같은 축척으로 그린 17가지 분석. 항목을 고르고 유형을 바꾸거나, 그림의 글자를 눌러 바로 고칩니다.</p></header><div id="spStudio"></div></section>
-      <section class="sp-sec" id="sp-3d"><header><h2>3D 모형 · 매스</h2><p>지형·주변 건물 위에 법정 최대 매스를 쌓고, 일조 사선·동지 일영·설계 모델을 확인합니다.</p></header><div id="m3root" class="m3 sp-m3"><p class="muted" style="padding:16px">3D 모형은 이 칸이 화면에 보이면 불러옵니다.</p></div></section>
-      <section class="sp-sec" id="sp-tr"><header><h2>교통 · 상권 · 계획</h2><p>대중교통·접도 도로·보행 활력·도시계획 구역과 직접 조사한 값, SWOT 정리.</p></header><div id="spInfo"></div></section>
+      <section class="sp-sec" id="sp-dg"><header><h2>분석 다이어그램</h2><p>한 화면에서 분석 지도를 고르고, 위의 <b>겹쳐 보기</b>로 매스·허용 높이·동지 그림자를 켜고 끄며, 유형을 <b>매스</b>·<b>3D</b>로 바꿔 같은 분석을 입체로 봅니다.</p></header><div id="spStudio"></div></section>
+      <section class="sp-sec" id="sp-tr"><details class="sp-fold"><summary><h2>직접 조사 값 · SWOT</h2><span>교통량·유동인구·개발 계획처럼 공개 자료가 없는 값을 넣으면 다이어그램에 반영됩니다.</span></summary><div id="spInfo"></div></details></section>
     </div>`;
     if (!el.dataset.spBound) {
       el.dataset.spBound = '1';
       el.addEventListener('click', (e) => {
         const b = e.target.closest('[data-sp]'); if (!b) return;
         if (b.dataset.sp === 'collect') collectAll();
-        if (b.dataset.sp === 'go') { const t = el.querySelector('#' + b.dataset.id); if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' }); if (b.dataset.id === 'sp-3d') mount3D(); }
+        if (b.dataset.sp === 'go') { const t = el.querySelector('#' + b.dataset.id); if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
         if (b.dataset.sp === 'go-site') app.go('site');
       });
     }
@@ -86,9 +77,6 @@ AP.SitePage = (() => {
     const hadRaw = await AP.SiteStudio.mount(el.querySelector('#spStudio'), p, S.app);
     if (S.el !== el) return;
     AP.SiteInfo.mount(el.querySelector('#spInfo'), p, S.app, { statsEl: el.querySelector('#spStats') });
-    // 3D는 WebGL이라 칸이 보일 때 불러온다
-    S.io = new IntersectionObserver((es) => { if (es.some((x) => x.isIntersecting)) { mount3D(); S.io.disconnect(); } }, { rootMargin: '200px' });
-    S.io.observe(el.querySelector('#sp-3d'));
     // 지금 보고 있는 칸을 머리 탭에 표시
     if (S.spy) S.spy.disconnect();
     S.spy = new IntersectionObserver((es) => {
