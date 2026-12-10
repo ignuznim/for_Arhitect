@@ -654,3 +654,18 @@ body.tab-model main { flex: 1; min-height: 0; max-width: none; padding: 0; }
   .pg-two, .grid2 { grid-template-columns: 1fr; }
   .si-srcs { grid-template-columns: 1fr 1fr; }
 }
+
+/* 대지 구성 */
+.sg-tbl td input, .sg-tbl td select { width: 100%; min-width: 0; height: var(--h-sm); font-size: 12px; }
+.sg-tbl td input.n { text-align: right; width: 84px; }
+.sg-tbl td input.sg-s { width: 56px; }
+.sg-tbl tr.off td { opacity: .45; }
+.sg-tbl tfoot th { font-weight: 600; background: var(--subtle); }
+.sg-warn { color: var(--warn); }
+.sg-note { background: var(--info-bg); padding: 6px 10px; border-left: 3px solid var(--accent); }
+.sg-two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; margin-top: 12px; align-items: start; }
+.sg-fig { border: 1px solid var(--line); background: #fbfbfa; }
+.sg-fig svg { width: 100%; height: auto; max-height: 420px; display: block; }
+.sg-plan { border: 1px solid var(--line); padding: 8px 10px; margin-top: 8px; }
+.sg-plan .grid4 { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 6px; }
+@media (max-width: 1100px) { .sg-two { grid-template-columns: 1fr; } }

@@ -73,6 +73,15 @@ AP.VWorld = {
     return { items };
   },
 
+  /* 필지 경계(경위도 외곽 링) */
+  async parcelGeom(pnu) {
+    const data = await this.call('https://api.vworld.kr/req/data', {
+      service: 'data', request: 'GetFeature', data: 'LP_PA_CBND_BUBUN', crs: 'EPSG:4326',
+      attrFilter: `pnu:=:${pnu}`, geometry: 'true', attribute: 'true', size: '10',
+    });
+    return AP.ringOfFeatures(this.findArray(data, (o) => o.geometry) || []);
+  },
+
   async parcel({ pnu, x, y }) {
     let jibun = '';
     if (!pnu && x && y) {
@@ -96,13 +105,32 @@ AP.VWorld = {
       } catch (_) { /* 다음 연도 */ }
     }
     const c0 = ch[0] || {};
+    let ring = null;
+    try { ring = await this.parcelGeom(pnu); } catch (_) { /* 경계 없이 진행 */ }
     return {
-      pnu, jibun,
+      pnu, jibun, ring,
       area: c0.lndpclAr ? +c0.lndpclAr : null,
       landCategory: c0.lndcgrCodeNm || '',
       landUse: uses.map((u) => ({ name: u.prposAreaDstrcCodeNm, conflict: u.cnflcAtNm || '' })),
     };
   },
+};
+
+/* GeoJSON 피처들 → 가장 큰 외곽 링(경위도) */
+AP.ringOfFeatures = (feats) => {
+  let best = null, ba = 0;
+  for (const f of feats) {
+    const g = f.geometry || {};
+    const rings = g.type === 'Polygon' ? [g.coordinates[0]] : g.type === 'MultiPolygon' ? g.coordinates.map((pl) => pl[0]) : [];
+    for (const r of rings) {
+      let a = 0; for (let i = 0; i < r.length - 1; i++) a += r[i][0] * r[i + 1][1] - r[i + 1][0] * r[i][1];
+      if (Math.abs(a) > ba) { ba = Math.abs(a); best = r; }
+    }
+  }
+  if (!best) return null;
+  const r = best.map((q) => [+q[0], +q[1]]);
+  if (r.length > 1 && r[0][0] === r[r.length - 1][0] && r[0][1] === r[r.length - 1][1]) r.pop();
+  return r;
 };
 
 /* 도로명 결과와 지번 결과에서 같은 대지를 찾아 합침 */

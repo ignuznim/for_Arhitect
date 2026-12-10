@@ -294,12 +294,13 @@ function rebuild(resetView) {
     }
     // 지적 · 대상지
     const pp = [], site = [];
-    for (const pc of D.parcels) drape(pc.ring, true, pc.site ? 0.6 : 0.2, pc.site ? site : pp);
+    // 대상지 경계: 대지 구성 경계(여러 필지 합침·계획 대지경계)가 있으면 그것을, 없으면 지적의 대상 필지
+    S.site = siteRing(D);
+    const own = S.site && S.site.src;
+    for (const pc of D.parcels) drape(pc.ring, true, pc.site && !own ? 0.6 : 0.2, pc.site && !own ? site : pp);
     lines('parcel', pp);
     if (site.length) lines('site', site);
-    // 대상지(필지가 없으면 대지면적으로 만든 가상 정사각형)
-    S.site = siteRing(D);
-    if (S.site && S.site.virtual) { const vr = []; drape(S.site.ring, true, 0.6, vr); lines('site', vr); }
+    if (S.site && (S.site.virtual || own)) { const vr = []; drape(S.site.ring, true, 0.6, vr); lines('site', vr); }
     // 건물
     buildings('building', D.buildings);
     buildings('vbuilding', D.vbuildings);
@@ -308,7 +309,7 @@ function rebuild(resetView) {
     if (m.shade.on) shade();
     S.ana = analyze();
   } else { S.site = null; S.mass = null; S.shadeRes = null; S.ana = null; }
-  if (!S.data || !S.data.parcels.some((x) => x.site)) {
+  if (!S.data || !S.site || S.site.virtual) {
     // 대상지 표시(필지 경계가 없을 때): 원점 표식
     const ring = []; for (let i = 0; i <= 32; i++) ring.push([6 * Math.cos(i / 16 * Math.PI), 6 * Math.sin(i / 16 * Math.PI)]);
     const out = []; drape(ring, false, 0.6, out); lines('site', out);
@@ -428,6 +429,11 @@ function onSiteHidden(b) {
 }
 
 function siteRing(D) {
+  // 대지 구성(여러 필지 합친 경계 또는 계획 대지경계)
+  if (AP.SiteGeo && S.raw && S.raw.lonlat) {
+    const L = AP.SiteGeo.localRing(S.p, S.p.model.crs, M3.center(S.raw, S.p.model.crs));
+    if (L) return { ring: AP.Plan.ccw(L.ring), virtual: false, src: L.src };
+  }
   const pc = D && D.parcels.find((x) => x.site);
   if (pc) return { ring: AP.Plan.ccw(pc.ring), virtual: false };
   const a = AP.num(S.p.site.siteArea);
@@ -453,7 +459,13 @@ function planMass() {
   let fp = auto ? AP.Plan.inset(parcel, Math.max(0, +pl.setback || 0)) : AP.Plan.rect(+pl.w || 10, +pl.d || 10, +pl.dx || 0, +pl.dy || 0, +pl.rot || 0);
   if (auto && d.maxBuildingArea) fp = AP.Plan.scaleTo(fp, d.maxBuildingArea);
   const fh = Math.max(2, +pl.fh || 3.3);
-  const res = AP.Plan.mass({ parcel, footprint: fp, fh, sunlight: sl, hLimit: h.limit, maxGfa: auto ? d.maxGfaAbove : null, floors: auto ? 99 : Math.max(1, Math.round(+pl.floors || 1)) });
+  const run = () => AP.Plan.mass({ parcel, footprint: fp, fh, sunlight: sl, hLimit: h.limit, maxGfa: auto ? d.maxGfaAbove : null, floors: auto ? 99 : Math.max(1, Math.round(+pl.floors || 1)) });
+  let res = run();
+  /* 격자 근사로 건축면적이 한도를 넘으면 발자국을 줄여 다시 맞춘다 */
+  for (let i = 0; auto && d.maxBuildingArea && res.ba > d.maxBuildingArea && i < 6; i++) {
+    fp = AP.Plan.scaleTo(fp, AP.Plan.area(fp) * Math.min(0.995, d.maxBuildingArea / res.ba));
+    res = run();
+  }
   let base = Infinity;
   for (const [x, y] of fp) base = Math.min(base, S.g(x, y));
   if (!isFinite(base)) base = 0;
@@ -757,7 +769,7 @@ async function autoLoad(o = {}) {
   if (needVw) {
     S.msg = '브이월드에서 주변 건물·지적을 불러오는 중…'; panel();
     try {
-      raw.vw = await M3.fetchVWorld(ll, Math.max(p.model.radius, 300) + 100, p.site.pnu);
+      raw.vw = await M3.fetchVWorld(ll, Math.max(p.model.radius, 300) + 100, p.site.pnus && p.site.pnus.length ? p.site.pnus : p.site.pnu);
       notes.push(`건물 ${raw.vw.buildings.length}동 · 필지 ${raw.vw.parcels.length}개`);
     } catch (err) { notes.push('브이월드 실패: ' + err.message); }
   } else if (!AP.VWorld.key()) notes.push('브이월드 인증키가 없어 주변 건물은 건너뜀(설정 탭)');
@@ -776,7 +788,7 @@ async function loadVWorld() {
     let ll = S.raw && S.raw.lonlat;
     if (!ll) ll = await M3.sitePoint(p);
     if (!ll) throw new Error('대상지 위치를 알 수 없습니다. 1번 탭에서 주소를 조회하세요.');
-    const vw = await M3.fetchVWorld(ll, Math.max(m.radius, 300) + 100, p.site.pnu);
+    const vw = await M3.fetchVWorld(ll, Math.max(m.radius, 300) + 100, p.site.pnus && p.site.pnus.length ? p.site.pnus : p.site.pnu);
     const raw = S.raw || {};
     raw.lonlat = raw.lonlat || ll;
     if (raw.addr == null) raw.addr = p.site.address || '';
@@ -944,7 +956,7 @@ function exportDXF() {
   const [cx, cy] = S.c0, P2 = (q) => [q[0] + cx, q[1] + cy];
   const inside = (pts) => pts.some((q) => Math.abs(q[0]) <= R && Math.abs(q[1]) <= R);
   const zReal = (x, y) => (T.flat ? 0 : T.height(x, y));
-  const layers = [['C-TOPO-MINR', 8], ['C-TOPO-MAJR', 33], ['C-TOPO-SPOT', 7], ['C-PROP', 8], ['A-SITE', 1], ['A-BLDG-EXST', 9], ['A-BLDG-TEXT', 7],
+  const layers = [['C-TOPO-MINR', 8], ['C-TOPO-MAJR', 33], ['C-TOPO-SPOT', 7], ['C-PROP', 8], ['A-SITE', 1], ['A-SITE-PCL', 8], ['A-BLDG-EXST', 9], ['A-BLDG-TEXT', 7],
     ['A-PLAN-FTPT', 5], ['A-PLAN-MASS', 4], ['C-ROAD', 9], ['C-WATR', 5], ['C-FCLT', 8], ['C-VEGE', 3], ['C-BNDY', 6], ['C-MISC', 8]].map(([name, color]) => ({ name, color }));
   const ents = [];
   // 등고선
@@ -961,8 +973,9 @@ function exportDXF() {
   }
   const LMAP = { road: 'C-ROAD', water: 'C-WATR', facility: 'C-FCLT', veg: 'C-VEGE', boundary: 'C-BNDY', other: 'C-MISC' };
   for (const [cat, list] of Object.entries(D.lines)) if (LMAP[cat]) for (const l of list) if (inside(l.pts)) ents.push({ t: 'poly', l: LMAP[cat], pts: l.pts.map(P2), closed: !!l.closed });
-  for (const pc of D.parcels) if (pc.site || inside(pc.ring)) ents.push({ t: 'poly', l: pc.site ? 'A-SITE' : 'C-PROP', pts: pc.ring.map(P2), closed: true });
-  if (S.site && S.site.virtual) ents.push({ t: 'poly', l: 'A-SITE', pts: S.site.ring.map(P2), closed: true });
+  const own = S.site && S.site.src;
+  for (const pc of D.parcels) if (pc.site || inside(pc.ring)) ents.push({ t: 'poly', l: pc.site && !own ? 'A-SITE' : pc.site ? 'A-SITE-PCL' : 'C-PROP', pts: pc.ring.map(P2), closed: true });
+  if (S.site && (S.site.virtual || own)) ents.push({ t: 'poly', l: 'A-SITE', pts: S.site.ring.map(P2), closed: true });
   for (const b of [...D.buildings, ...D.vbuildings]) {
     if (!inside(b.ring) || onSiteHidden(b)) continue;
     const i = bInfo(b);
@@ -1069,7 +1082,7 @@ function anaBody() {
   if (!a) return '<p class="m3-note">지형을 불러오면 대지 표고·경사·주변 현황을 정리합니다.</p>';
   const tr = (k, v) => `<tr><th>${k}</th><td>${v}</td></tr>`;
   return `<table class="m3-kv"><tbody>
-    ${a.parcelArea ? tr('필지 면적', `${fmt(a.parcelArea)} ㎡${a.virtual ? ' <span class="badge na">가상 대지</span>' : ''}${!a.virtual && AP.num(S.p.site.siteArea) ? ` <span class="muted">(입력 ${fmt(AP.num(S.p.site.siteArea))})</span>` : ''}`) : ''}
+    ${a.parcelArea ? tr(S.site.src === 'plan' ? '계획 대지 면적' : S.site.src ? `대지 면적(${AP.SiteGeo.active(S.p).length}필지)` : '필지 면적', `${fmt(a.parcelArea)} ㎡${a.virtual ? ' <span class="badge na">가상 대지</span>' : ''}${!a.virtual && AP.num(S.p.site.siteArea) ? ` <span class="muted">(입력 ${fmt(AP.num(S.p.site.siteArea))})</span>` : ''}`) : ''}
     ${a.zLo != null ? tr('대지 표고', `${fmt(a.zLo)} – ${fmt(a.zHi)} m <span class="muted">(고저차 ${fmt(a.zHi - a.zLo)} m)</span>`) : ''}
     ${a.slope != null ? tr('경사', `${fmt(a.slope)}% · ${a.aspect}`) : ''}
     ${a.near ? tr('주변 100m', `${a.near.n}동 · 평균 ${fmt(a.near.avg)}층 · 최고 ${a.near.max}층`) + tr('주변 용도', esc(a.near.uses.join(' · '))) : tr('주변 100m', '<span class="muted">건물 정보 없음</span>')}

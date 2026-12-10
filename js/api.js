@@ -35,6 +35,11 @@ AP.Api = {
 
   searchAddress(q, caps) { return caps.vworld === 'direct' ? AP.VWorld.searchAddress(q) : this.get('/api/address', { q }); },
   parcel(params, caps) { return caps.vworld === 'direct' ? AP.VWorld.parcel(params) : this.get('/api/parcel', params); },
+  async parcelGeom(pnu, caps) {
+    if (caps.vworld === 'direct') return AP.VWorld.parcelGeom(pnu);
+    const r = await this.get('/api/parcelgeom', { pnu });
+    return r.ring || null;
+  },
   law(q) { return this.get('/api/law', { q }); },
 };
 

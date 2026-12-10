@@ -289,7 +289,7 @@ AP.Parking = (() => {
   function compute(p) {
     const k = settings(p), G = geometry(p);
     if (!G || G.err || G.need) return { G, r: null };
-    const sig = JSON.stringify([k.src, k.rect, k.opt, k.entry, k.rholes, k.unit, k.bLayer, k.hLayers, k.img && k.img.B, S.store && S.store.sig]);
+    const sig = JSON.stringify([k.src, k.rect, k.opt, k.entry, k.rholes, k.unit, k.bLayer, k.hLayers, k.img && k.img.B, S.store && S.store.sig, k.src === 'site' && S.store && S.store.site]);
     if (S.resKey !== sig) { S.resKey = sig; S.res = layout(G.B, G.holes, G.E, k.opt); }
     return { G, r: S.res };
   }
@@ -495,7 +495,9 @@ AP.Parking = (() => {
   async function loadSite(p) {
     S.store = S.store || {};
     let ring = null;
-    try {
+    const B = AP.SiteGeo.boundary(p);
+    if (B.ringM) { const [a, b] = bbox(B.ringM); ring = AP.Plan.ccw(B.ringM.map(([x, y]) => [x - a, y - b])); }
+    if (!ring) try {
       const raw = await AP.M3.load(p.id);
       const pc = raw && raw.vw && (raw.vw.parcels || []).find((x) => x.site);
       if (pc) {
@@ -522,6 +524,7 @@ AP.Parking = (() => {
       })();
     }
     if (!S.store) { el.innerHTML = '<section class="card"><p class="muted">주차 계획을 여는 중…</p></section>'; await S.opening; }
+    else if (p.pk.src === 'site') await loadSite(p);
     if (S.el !== el || !el.isConnected) return;
     draw();
     el.addEventListener('click', onClick);

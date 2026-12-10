@@ -153,7 +153,7 @@ AP.M3 = (() => {
     const parcels = [];
     for (const f of pf) {
       const pr = f.properties || {};
-      for (const ring of ringsOf(f.geometry)) parcels.push({ ring: proj(ring), pnu: pr.pnu || '', site: !!sitePnu && pr.pnu === sitePnu });
+      for (const ring of ringsOf(f.geometry)) parcels.push({ ring: proj(ring), pnu: pr.pnu || '', site: !!pr.pnu && (Array.isArray(sitePnu) ? sitePnu.includes(pr.pnu) : pr.pnu === sitePnu) });
     }
     return { buildings, parcels, at: new Date().toISOString(), radius };
   }

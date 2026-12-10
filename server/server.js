@@ -4,7 +4,8 @@
  *  - 공공 API 프록시: 브라우저에서 직접 호출할 수 없는 API(키 보호, CORS)를 대신 호출
  *      /api/health                 사용 가능한 API 확인
  *      /api/address?q=주소          브이월드 주소 검색
- *      /api/parcel?pnu= | x=&y=     필지 정보 + 토지이용계획(용도지역·지구·구역)
+ *      /api/parcel?pnu= | x=&y=     필지 정보 + 토지이용계획(용도지역·지구·구역) + 경계
+ *      /api/parcelgeom?pnu=         필지 경계(경위도)
  *      /api/law?q=법령명            국가법령정보센터 법령 검색(시행일자)
  *
  * 환경변수(.env 파일도 읽음):
@@ -86,6 +87,21 @@ async function searchAddress(q) {
   return { items: out };
 }
 
+async function parcelGeom(pnu) {
+  const data = await getJSON(vw('https://api.vworld.kr/req/data', {
+    service: 'data', request: 'GetFeature', data: 'LP_PA_CBND_BUBUN', crs: 'EPSG:4326',
+    attrFilter: `pnu:=:${pnu}`, geometry: 'true', attribute: 'true', size: '10',
+  }));
+  const feats = findArray(data, (o) => o.geometry) || [];
+  let best = null, ba = 0;
+  for (const f of feats) {
+    const g = f.geometry || {};
+    const rings = g.type === 'Polygon' ? [g.coordinates[0]] : g.type === 'MultiPolygon' ? g.coordinates.map((pl) => pl[0]) : [];
+    for (const r of rings) { let a = 0; for (let i = 0; i < r.length - 1; i++) a += r[i][0] * r[i + 1][1] - r[i + 1][0] * r[i][1]; if (Math.abs(a) > ba) { ba = Math.abs(a); best = r; } }
+  }
+  return best ? best.slice(0, best.length - 1).map((q) => [+q[0], +q[1]]) : null;
+}
+
 async function parcel({ pnu, x, y }) {
   let jibun = '';
   if (!pnu && x && y) {
@@ -111,8 +127,10 @@ async function parcel({ pnu, x, y }) {
     } catch (_) { /* 다음 연도 시도 */ }
   }
   const c0 = ch[0] || {};
+  let ring = null;
+  try { ring = await parcelGeom(pnu); } catch (_) { /* 경계 없이 진행 */ }
   return {
-    pnu, jibun: jibun || c0.ldCodeNm && `${c0.ldCodeNm} ${c0.mnnmSlno || ''}` || '',
+    pnu, ring, jibun: jibun || c0.ldCodeNm && `${c0.ldCodeNm} ${c0.mnnmSlno || ''}` || '',
     area: c0.lndpclAr ? +c0.lndpclAr : null,
     landCategory: c0.lndcgrCodeNm || '',
     roadSide: c0.roadSideCodeNm || '',
@@ -148,6 +166,10 @@ const server = http.createServer(async (req, res) => {
     if (u.pathname === '/api/address') {
       if (!VWORLD_KEY) return send(res, 400, { error: 'VWORLD_KEY가 설정되지 않았습니다.' });
       return send(res, 200, await searchAddress(u.searchParams.get('q') || ''));
+    }
+    if (u.pathname === '/api/parcelgeom') {
+      if (!VWORLD_KEY) return send(res, 400, { error: 'VWORLD_KEY가 설정되지 않았습니다.' });
+      return send(res, 200, { ring: await parcelGeom(u.searchParams.get('pnu') || '') });
     }
     if (u.pathname === '/api/parcel') {
       if (!VWORLD_KEY) return send(res, 400, { error: 'VWORLD_KEY가 설정되지 않았습니다.' });

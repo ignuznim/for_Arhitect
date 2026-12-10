@@ -24,16 +24,38 @@ AP.Review = {
     const urbanOrd = ords.find((o) => o.kind === 'urban');
     d.urbanOrdinance = urbanOrd ? urbanOrd.name : '';
     if (zone) {
-      const law = val('zoning.law')[zone.code];
+      /* 용도지역 하나의 상한 */
+      const limits = (code) => {
+        const lw = val('zoning.law')[code];
+        let ob = null, of = null, os = null;
+        if (s.region === 'seoul') {
+          const t = val('zoning.seoul')[code];
+          if (t) { ob = t.bcr; of = t.far; os = '서울특별시 도시계획 조례'; }
+        }
+        return { law: lw, ordBcr: ob, ordFar: of, ordSource: os, bcr: ob ?? lw.bcr, far: of ?? lw.farMax };
+      };
+      const main = limits(zone.code);
+      let law = main.law;
       d.lawBcr = law.bcr; d.lawFarMin = law.farMin; d.lawFarMax = law.farMax;
-      let ordBcr = null, ordFar = null, ordSource = null;
-      if (s.region === 'seoul') {
-        const t = val('zoning.seoul')[zone.code];
-        if (t) { ordBcr = t.bcr; ordFar = t.far; ordSource = '서울특별시 도시계획 조례'; }
-      }
+      const { ordBcr, ordFar, ordSource } = main;
       d.ordBcr = ordBcr; d.ordFar = ordFar; d.ordSource = ordSource;
-      let aBcr = ordBcr ?? law.bcr, aFar = ordFar ?? law.farMax;
+      let aBcr = main.bcr, aFar = main.far;
       let aBasis = ordSource ? `${ordSource} 상한` : '국토계획법 시행령 상한';
+      // 여러 용도지역에 걸친 대지(필지 합침): 면적 가중평균 — 국토계획법 제84조
+      const parts = (s.zones || []).filter((z) => AP.zoneByCode(z.zone) && num(z.area) > 0);
+      if (parts.length > 1) {
+        const tot = parts.reduce((a, z) => a + num(z.area), 0);
+        d.parts = parts.map((z) => { const L = limits(z.zone); return { zone: z.zone, name: AP.zoneByCode(z.zone).name, area: num(z.area), bcr: L.bcr, far: L.far, lawBcr: L.law.bcr, lawFar: L.law.farMax }; });
+        const w = (k) => round(d.parts.reduce((a, z) => a + z[k] * z.area, 0) / tot, 2);
+        aBcr = w('bcr'); aFar = w('far');
+        law = { bcr: w('lawBcr'), farMax: w('lawFar'), farMin: law.farMin };
+        d.lawBcr = law.bcr; d.lawFarMax = law.farMax;
+        const small = Math.min(...d.parts.map((z) => z.area));
+        aBasis = `용도지역 ${d.parts.length}개 면적 가중평균(국토계획법 제84조)${ordSource ? ' · 조례 상한' : ''}`;
+        out.notes.push(small <= 330
+          ? `대지가 ${d.parts.map((z) => `${z.name} ${z.area}㎡`).join(', ')}에 걸칩니다. 가장 작은 부분이 330㎡ 이하 — 건폐율·용적률은 가중평균, 그 밖의 건축 제한은 가장 넓은 ${zone.name} 기준(국토계획법 제84조 제1항).`
+          : `대지가 ${d.parts.map((z) => `${z.name} ${z.area}㎡`).join(', ')}에 걸칩니다. 가장 작은 부분이 330㎡를 넘어 건폐율·용적률은 가중평균으로 총량을 보되, 각 부분에 해당 용도지역의 건축 제한(용도·높이 등)이 따로 적용됩니다(국토계획법 제84조).`);
+      }
       if (s.flags.includes('dupa') && (num(s.dupaBcr) != null || num(s.dupaFar) != null)) {
         if (num(s.dupaBcr) != null) aBcr = num(s.dupaBcr);
         if (num(s.dupaFar) != null) aFar = num(s.dupaFar);
@@ -94,8 +116,10 @@ AP.Review = {
     /* ── 3. 건축 가능 용도 ────────────────────────── */
     out.uses = zone ? AP.USES.map((u) => ({ code: u.code, name: u.name, status: AP.useStatus(zone.code, u.code) })) : [];
     const planUses = (p.uses || []).filter((u) => u.use);
+    const otherZones = (s.zones || []).map((z) => z.zone).filter((c) => zone && c !== zone.code && AP.zoneByCode(c));
     out.planUses = planUses.map((u) => {
       const st = zone ? AP.useStatus(zone.code, u.use) : '?';
+      for (const c of otherZones) if (AP.useStatus(c, u.use) === 'X') out.notes.push(`계획 용도 '${AP.useByCode(u.use).name}'은(는) 대지 일부(${AP.zoneByCode(c).name})에서 불허 — 해당 부분 배치 확인.`);
       if (st === 'X') out.warnings.push(`계획 용도 '${AP.useByCode(u.use).name}'은(는) ${zone.name}에서 원칙적으로 건축할 수 없습니다.`);
       return { code: u.use, name: AP.useByCode(u.use).name, area: num(u.area) || 0, status: st };
     });

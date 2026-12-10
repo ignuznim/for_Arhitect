@@ -103,7 +103,7 @@
     const s = p.site, z = AP.zoneByCode(s.zone);
     const place = [(AP.regionById(s.region) || {}).name, s.sigungu].filter(Boolean).join(' ');
     const item = (k, v, cls = '') => `<div class="${cls}"><span>${k}</span><b>${v || '<em>미입력</em>'}</b></div>`;
-    return item('주소', esc(s.address || ''), 'wide') + item('지자체', esc(place)) + item('용도지역', esc(z ? z.name : ''))
+    return item('주소', esc(s.address || '') + (s.address ? esc(AP.SiteGeo.label(p)) : ''), 'wide') + item('지자체', esc(place)) + item('용도지역', esc(z ? z.name : ''))
       + item('대지면적', s.siteArea ? `${fmt(AP.num(s.siteArea))} ㎡` : '', 'num')
       + item('법규 기준일', `${esc(AP.Law.baseDate(p))} <small>${p.law.mode === 'fixed' ? '고정' : '최신'}</small>`, 'num');
   }
@@ -111,6 +111,8 @@
   /* 대지 분석 · 주차 계획 · 평면 구성 — 각 모듈이 #modroot 안을 직접 그리고 이벤트를 처리 */
   const MODS = { siteinfo: 'SiteInfo', parking: 'Parking', program: 'Program' };
   function viewMod() { return '<div id="modroot" class="modroot"></div>'; }
+  const modCtx0 = { current: () => current(), save: (p) => save(p), toast: (m) => toast(m), render: () => render(), caps: () => state.caps || {} };
+  AP.SiteGeo.bind(modCtx0);
   const modCtx = { current: () => current(), save: (p) => save(p), toast: (m) => toast(m), openSheet: (h) => openSheet(h), render: () => render() };
 
   /* 대지 3D 모형 (js/model/site3d.js — 처음 열 때 불러옴) */
@@ -194,20 +196,22 @@
     <section class="card">
       <h2>대지 위치</h2>
       <div class="row gap align-end">
-        ${input(p, 'site.address', { label: '주소(도로명 또는 지번) — Enter로 검색', cls: 'grow', ph: '예: 마포구 월드컵북로 396 또는 상암동 1601' })}
+        ${input(p, 'site.address', { label: (s.parcels || []).length ? '필지 추가 — 다른 주소(도로명 또는 지번)를 검색하세요' : '주소(도로명 또는 지번) — Enter로 검색', cls: 'grow', ph: '예: 마포구 월드컵북로 396 또는 상암동 1601' })}
         <button class="primary" data-act="lookup">주소 조회</button>
         <a class="btn" href="https://www.eum.go.kr/web/am/amMain.jsp" target="_blank" rel="noopener">토지이음 열기 ↗</a>
       </div>
       ${state.addrResults.length ? `<ul class="addr-drop" role="listbox">${state.addrResults.map((a, i) => `<li class="${i === state.addrSel ? 'on' : ''}" data-act-li="pick-addr" data-i="${i}" role="option">
         <div><i class="tag">도로명</i>${a.road ? esc(a.road) : '<span class="muted">-</span>'}${a.bldg ? ` <span class="muted">(${esc(a.bldg)})</span>` : ''}</div>
         <div><i class="tag">지번</i>${a.parcel ? esc(a.parcel) : '<span class="muted">-</span>'}</div></li>`).join('')}</ul>
-        <p class="small muted">↑↓로 고르고 Enter, 또는 클릭해서 대지를 선택하세요. Esc로 닫습니다.</p>` : ''}
+        <p class="small muted">↑↓로 고르고 Enter, 또는 클릭해서 필지를 선택하세요${(s.parcels || []).length ? ' — 고른 필지는 대지 구성에 <b>추가</b>됩니다' : ''}. Esc로 닫습니다.</p>` : ''}
       <p class="muted small">${caps.vworld ? '브이월드 API 연결됨 — 주소 조회 시 용도지역·지역지구·대지면적을 자동 입력합니다.'
         : '자동 조회를 쓰려면 <b>법규 DB → 연결 설정</b>에 브이월드 인증키를 입력하세요. 지금은 아래 항목을 직접 입력하는 <b>수동 모드</b>입니다.'}
         ${state.msg ? `<br><b>${esc(state.msg)}</b>` : ''}</p>
       ${s.landUseRaw && s.landUseRaw.length ? `<details open><summary>토지이용계획 조회 결과 (${esc(s.lookupAt)} · PNU ${esc(s.pnu)})</summary>
         <ul class="chips">${s.landUseRaw.map((u) => `<li>${esc(u.name)}${u.conflict ? ` <em>(${esc(u.conflict)})</em>` : ''}</li>`).join('')}</ul></details>` : ''}
     </section>
+
+    ${AP.SiteGeo.card(p, state.caps || {})}
 
     <section class="card">
       <h2>대지 현황</h2>
@@ -216,9 +220,9 @@
           ${AP.REGIONS.map((r) => `<option value="${r.id}" ${s.region === r.id ? 'selected' : ''}>${r.name}</option>`).join('')}</select></label>
         <label class="fld"><span>기초 지자체(시·군·구)</span><select data-bind="site.sigungu" ${(AP.SIGUNGU[s.region] || []).length ? '' : 'disabled'}><option value="">${s.region === 'sejong' ? '해당 없음(단층제)' : '선택'}</option>
           ${(AP.SIGUNGU[s.region] || []).map((n) => `<option ${s.sigungu === n ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
-        <label class="fld"><span>용도지역</span><select data-bind="site.zone"><option value="">선택</option>
+        <label class="fld"><span>용도지역${(s.zones || []).length > 1 ? ' <i class="tag">필지별 · 가중평균</i>' : ''}</span><select data-bind="site.zone" ${(s.parcels || []).length > 1 ? 'disabled title="필지별 용도지역은 위 대지 구성 표에서 정합니다"' : ''}><option value="">선택</option>
           ${AP.ZONES.map((z) => `<option value="${z.code}" ${s.zone === z.code ? 'selected' : ''}>${z.name}</option>`).join('')}</select></label>
-        ${input(p, 'site.siteArea', { label: '대지면적', unit: '㎡', type: 'number' })}
+        ${input(p, 'site.siteArea', { label: (s.parcels || []).length ? '대지면적(필지 합계 − 제척)' : '대지면적', unit: '㎡', type: 'number' })}
         ${input(p, 'site.landCategory', { label: '지목', ph: '대, 전, 답, 임야…' })}
         ${input(p, 'site.roadWidth', { label: '접도 도로 너비', unit: 'm', type: 'number' })}
         ${input(p, 'site.frontage', { label: '도로 접함 길이', unit: 'm', type: 'number' })}
@@ -333,7 +337,8 @@
         <tr><th>주소</th><td>${esc(p.site.address || '-')}${p.site.jibun ? ` <span class="small muted">(${esc(p.site.jibun)})</span>` : ''}</td></tr>
         <tr><th>용도지역</th><td>${esc(r.zone ? r.zone.name : '-')}</td></tr>
         <tr><th>지역·지구·구역</th><td>${r.flagNotes.length ? r.flagNotes.map((f) => esc(f.name)).join(', ') : '-'}</td></tr>
-        <tr><th>대지면적</th><td>${fmt(r.siteArea)} ㎡ ${p.site.landCategory ? `· 지목 ${esc(p.site.landCategory)}` : ''}</td></tr>
+        <tr><th>대지면적</th><td>${fmt(r.siteArea)} ㎡ ${p.site.landCategory ? `· 지목 ${esc(p.site.landCategory)}` : ''}${p.site.exclArea ? ` · 제척 ${fmt(p.site.exclArea)}㎡ 제외` : ''}${p.site.planB && p.site.planB.on !== false ? ' · 계획 대지경계 기준' : ''}</td></tr>
+        ${AP.SiteGeo.active(p).length > 1 ? `<tr><th>대지 구성</th><td>${AP.SiteGeo.active(p).map((x, i) => `${i + 1}. ${esc(x.jibun || x.address || '-')} ${x.area ? fmt(x.area) + '㎡' : ''}${x.zone ? ` (${esc(AP.zoneByCode(x.zone).name)})` : ''}${AP.num(x.excl) ? ` 제척 ${fmt(AP.num(x.excl))}㎡` : ''}`).join('<br>')}</td></tr>` : ''}
         <tr><th>법규 적용 기준일</th><td>${esc(r.baseDate)} ${p.law.mode === 'fixed' ? `(기준일 고정${p.law.baseReason ? ': ' + esc(p.law.baseReason) : ''})` : '(최신 법규)'}</td></tr>
       </table>
     </section>
@@ -344,6 +349,7 @@
         <tbody>
           <tr><td>국토계획법 시행령 상한</td><td>${fmt(d.lawBcr)}%</td><td>${fmt(d.lawFarMin)}~${fmt(d.lawFarMax)}%</td></tr>
           <tr><td>조례 (${esc(d.ordSource || d.urbanOrdinance || '미선택')})</td><td>${d.ordBcr != null ? fmt(d.ordBcr) + '%' : '<span class="muted">DB 미수록</span>'}</td><td>${d.ordFar != null ? fmt(d.ordFar) + '%' : '<span class="muted">DB 미수록</span>'}</td></tr>
+          ${(d.parts || []).map((z) => `<tr><td class="small">└ ${esc(z.name)} ${fmt(z.area)}㎡</td><td class="small">${fmt(z.bcr)}%</td><td class="small">${fmt(z.far)}%</td></tr>`).join('')}
           <tr class="hl"><td><b>적용</b> <span class="small muted">${esc(d.basis || '')}</span></td><td><b>${fmt(d.bcr)}%</b>${d.userBcr ? ' <b class="badge cus">수정</b>' : ''}</td><td><b>${fmt(d.far)}%</b>${d.userFar ? ' <b class="badge cus">수정</b>' : ''}</td></tr>
           <tr><td>최대 규모</td><td>건축면적 ${fmt(d.maxBuildingArea)} ㎡</td><td>지상 연면적 ${fmt(d.maxGfaAbove)} ㎡</td></tr>
         </tbody>
@@ -891,7 +897,8 @@
       let v = t.type === 'checkbox' ? t.checked : t.value;
       if (t.dataset.auto != null && (v === '' || (t.dataset.auto !== '' && Number(v) === Number(t.dataset.auto)))) v = '';
       setPath(p, t.dataset.bind, v);
-      if (t.dataset.bind === 'site.address') { detectPlace(p, v); p.site.lon = p.site.lat = null; }   // 주소를 직접 고치면 위치는 다시 조회 전까지 미정
+      if (t.dataset.bind === 'site.address') { detectPlace(p, v); if (!(p.site.parcels || []).length) p.site.lon = p.site.lat = null; }
+      if (t.dataset.bind === 'site.zone' && (p.site.parcels || []).length === 1) { p.site.parcels[0].zone = v; AP.SiteGeo.sync(p); }   // 주소를 직접 고치면 위치는 다시 조회 전까지 미정
       if (t.dataset.bind === 'site.region') p.site.sigungu = '';
       save(p); return render();
     }
@@ -1142,16 +1149,22 @@
       state.msg = '토지이용계획 조회 중…'; render();
       const d = await AP.Api.parcel(a.pnu ? { pnu: a.pnu } : { x: a.x, y: a.y }, state.caps);
       const parsed = AP.parseLandUse(d.landUse.map((u) => u.name));
-      Object.assign(p.site, {
-        address: a.road || a.parcel || a.title || p.site.address, jibun: a.parcel || d.jibun, pnu: d.pnu,
-        lon: a.x ? +a.x : p.site.lon, lat: a.y ? +a.y : p.site.lat,
-        siteArea: d.area ?? p.site.siteArea, landCategory: d.landCategory || p.site.landCategory,
-        landUseRaw: d.landUse, lookupAt: AP.today(),
-        zone: parsed.zone || p.site.zone, flags: [...new Set([...p.site.flags, ...parsed.flags])],
-      });
-      detectPlace(p, p.site.address); if (!p.site.sigungu) detectPlace(p, p.site.jibun);
-      save(p); state.addrResults = [];
-      state.msg = `조회 완료 — ${parsed.zone ? AP.zoneByCode(parsed.zone).name : '용도지역 자동 판별 실패(직접 선택)'}${d.landUse.length > 1 ? ' · 용도지역이 둘 이상이면 면적 비율로 가중 산정해야 합니다(국토계획법 제84조).' : ''}`;
+      const L = AP.SiteGeo.list(p);
+      state.addrResults = [];
+      if (L.some((x) => x.pnu && x.pnu === d.pnu)) { state.msg = '이미 대지 구성에 들어 있는 필지입니다.'; return render(); }
+      const first = !L.length;
+      L.push({ id: AP.uid(), address: a.road || a.parcel || a.title || '', road: a.road || '', jibun: a.parcel || d.jibun, pnu: d.pnu,
+        lon: a.x ? +a.x : null, lat: a.y ? +a.y : null, area: d.area ?? null, landCategory: d.landCategory || '',
+        landUse: d.landUse, zone: parsed.zone || '', flags: parsed.flags, ring: d.ring || null, include: true, excl: '' });
+      if (first) {
+        Object.assign(p.site, { address: a.road || a.parcel || a.title || p.site.address, lookupAt: AP.today() });
+        detectPlace(p, p.site.address); if (!p.site.sigungu) detectPlace(p, a.parcel || d.jibun || '');
+      }
+      p.site.lookupAt = AP.today();
+      AP.SiteGeo.sync(p);
+      save(p);
+      const n = AP.SiteGeo.active(p).length;
+      state.msg = `${first ? '조회 완료' : `필지 추가 — 모두 ${n}필지`} · ${parsed.zone ? AP.zoneByCode(parsed.zone).name : '용도지역 자동 판별 실패(직접 선택)'}${d.ring ? '' : ' · 필지 경계 없음'}${d.landUse.filter((u) => AP.ZONES.some((z) => u.name.replace(/\s/g, '').includes(z.name))).length > 1 ? ' · 한 필지에 용도지역이 둘 이상입니다(면적 비율 확인).' : ''}`;
     } catch (err) { state.msg = '토지이용계획 조회 실패: ' + err.message; }
     render();
   }

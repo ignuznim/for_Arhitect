@@ -244,9 +244,11 @@ out tags geom;`;
     try { raw = await AP.M3.load(p.id); } catch (e) { /* 없음 */ }
     const P = projector(ll);
     const res = { site: null, buildings: [], slope: null };
+    const B = AP.SiteGeo.boundary(p);
+    if (B.ring) { res.site = B.ring.map(([lo, la]) => P(lo, la)); res.src = B.src; }
     if (raw && raw.vw) {
       const pc = (raw.vw.parcels || []).find((x) => x.site);
-      if (pc) res.site = pc.ring.map(([lo, la]) => P(lo, la));
+      if (pc && !res.site) res.site = pc.ring.map(([lo, la]) => P(lo, la));
       for (const b of raw.vw.buildings || []) {
         const r = b.ring.map(([lo, la]) => P(lo, la));
         const c = F.centroid(r);
@@ -288,6 +290,8 @@ out tags geom;`;
   const walkMin = (d) => Math.max(1, Math.round(d * 1.3 / 80));
 
   function siteGeom(p, d3) {
+    const B = AP.SiteGeo.boundary(p), ll = S.data && S.data.ll;
+    if (B.ring && ll) { const P = projector(ll); return { ring: B.ring.map(([lo, la]) => P(lo, la)), virtual: false }; }
     if (d3 && d3.site && d3.site.length > 2) return { ring: d3.site, virtual: false };
     const a = AP.num(p.site.siteArea);
     const w = a > 0 ? Math.sqrt(a) : 20;
