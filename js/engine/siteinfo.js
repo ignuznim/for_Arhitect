@@ -243,9 +243,17 @@ out tags geom;`;
   }
 
   /* 3D 탭에서 받은 대지 경계·주변 건물·표고 */
-  async function from3D(p, ll) {
+  async function from3D(p, ll, fetchDem = false) {
     let raw = null;
     try { raw = await AP.M3.load(p.id); } catch (e) { /* 없음 */ }
+    // 3D 탭에서 지형을 아직 안 불러왔으면 공개 표고(키 불필요)를 직접 받아 둔다
+    if (!(raw && raw.dem && raw.dem.pts)) {
+      const k = ll.map((v) => v.toFixed(5)).join(',');
+      if (S.demCache && S.demCache.k === k) raw = { ...(raw || {}), dem: S.demCache.dem };
+      else if (fetchDem) {
+        try { const dem = await AP.M3.fetchDEM(ll, 720); S.demCache = { k, dem }; raw = { ...(raw || {}), dem }; } catch (e) { S.err.dem = e.message; }
+      }
+    }
     const P = projector(ll);
     const res = { site: null, buildings: [], slope: null, dem: null };
     const B = AP.SiteGeo.boundary(p);
@@ -634,10 +642,10 @@ out tags geom;`;
       </div>
       ${dgId === 'layers' ? `<div class="row gap wrap small si-layer-opts"><span class="muted">층</span>${AP.SiteLayers.LAYERS.map((L) => `<label class="chk"><input type="checkbox" data-sif="layerOn.${L.id}" ${si.layerOn[L.id] ? 'checked' : ''}> ${esc(L.ko)}</label>`).join('')}
         <label class="chk">범위 <select data-sif="layerR">${[[200, '400m'], [320, '640m'], [420, '840m']].map(([v, t]) => `<option value="${v}" ${+(si.layerR || 320) === v ? 'selected' : ''}>${t} 사방</option>`).join('')}</select></label>
-        ${D.d3 && D.d3.dem ? '' : '<span class="muted">지형: 3D 탭에서 지형을 불러온 뒤 [다시 불러오기]를 누르면 바닥판에 지형이 생깁니다.</span>'}</div>` : ''}
+        ${D.d3 && D.d3.dem ? '' : `<span class="muted">${S.err.dem ? '공개 표고를 받지 못했습니다: ' + esc(S.err.dem) : '공개 표고를 받는 중이거나 아직 없습니다 — [다시 불러오기]를 누르세요.'}</span>`}</div>` : ''}
       ${dgId === 'terrain' ? `<div class="row gap wrap small si-layer-opts"><label class="chk">범위 <select data-sif="terR">${[[150, '300m'], [220, '440m'], [320, '640m']].map(([v, t]) => `<option value="${v}" ${+(si.terR || 220) === v ? 'selected' : ''}>${t} 사방</option>`).join('')}</select></label>
         <span class="muted">지층은 개념 단면이며, 조망은 눈높이 12m · 주변 건물 높이를 반영합니다.</span>
-        ${D.d3 && D.d3.dem ? '' : '<span class="muted">3D 탭에서 지형을 불러온 뒤 [다시 불러오기]를 눌러야 그려집니다.</span>'}</div>` : ''}
+        ${D.d3 && D.d3.dem ? '' : `<span class="muted">${S.err.dem ? '공개 표고를 받지 못했습니다: ' + esc(S.err.dem) : '공개 표고를 받는 중이거나 아직 없습니다 — [다시 불러오기]를 누르세요.'}</span>`}</div>` : ''}
       ${dgId === 'circles' ? `<div class="row gap wrap small si-layer-opts"><label class="chk">원 반경 <select data-sif="circR">${[[300, '300m'], [450, '450m'], [600, '600m']].map(([v, t]) => `<option value="${v}" ${+(si.circR || 450) === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
         ${D.d3 && D.d3.buildings && D.d3.buildings.length ? '' : '<span class="muted">건물·용도 원은 3D 탭에서 주변 건물을 불러온 뒤 [다시 불러오기]를 누르면 채워집니다.</span>'}</div>` : ''}
       <div class="si-fig ${/^(layers|terrain|circles)$/.test(dgId) ? 'tall' : ''}">${svg || '<p class="muted">먼저 [주변 정보 불러오기]를 누르세요.</p>'}</div>
@@ -752,7 +760,7 @@ out tags geom;`;
       try { apply(await fn()); D[id + 'At'] = new Date().toISOString(); } catch (e) { S.err[id] = e.message; }
       S.busy[id] = false; draw();
     };
-    D.d3 = await from3D(p, ll);
+    D.d3 = await from3D(p, ll, true);
     await Promise.all([
       job('osm', () => fetchOSM(ll), (v) => { D.osm = v; }),
       job('clim', () => fetchClimate(ll), (v) => { D.clim = v; }),
@@ -786,6 +794,8 @@ out tags geom;`;
           try { d.d3 = await from3D(p, ll); } catch (e) { /* 없음 */ }
         }
         if (S.pid === p.id) S.data = d;
+        // 표고가 없으면 뒤에서 받아 와 다시 그린다
+        if (ll && d && d.d3 && !d.d3.dem) from3D(p, ll, true).then((r) => { if (S.pid === p.id && S.data === d && r.dem) { d.d3 = r; draw(); } }).catch(() => {});
       })();
     }
     if (!S.data) {

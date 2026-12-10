@@ -73,7 +73,7 @@ AP.SiteTerrain = (() => {
     const dem = D && D.d3 && D.d3.dem;
     const G = dem && AP.SiteLayers.grid(dem, R, 40);
     const W = 1200;
-    if (!G) return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} 220" font-family="Pretendard, sans-serif"><rect width="${W}" height="220" fill="#fff"/><text x="40" y="70" font-size="20" font-weight="700">지형 매핑</text><text x="40" y="110" font-size="14" fill="${MUTE}">표고 자료가 없습니다. 3D 탭에서 지형을 불러온 뒤 대지 분석에서 [다시 불러오기]를 누르세요.</text></svg>`;
+    if (!G) return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} 220" font-family="Pretendard, sans-serif"><rect width="${W}" height="220" fill="#fff"/><text x="40" y="70" font-size="20" font-weight="700">지형 매핑</text><text x="40" y="110" font-size="14" fill="${MUTE}">표고 자료를 받는 중이거나 없습니다. 잠시 뒤에도 비어 있으면 [다시 불러오기]를 누르세요.</text></svg>`;
     const T = analyse(G);
     const relief = Math.max(1, G.hi - G.lo);
     const c = A.cen;
