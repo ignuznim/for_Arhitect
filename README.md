@@ -103,7 +103,9 @@ scripts/check-laws.js 법령 시행일 조회 → data/law-status.json (GitHub A
 - 수치는 DB 기준일(`AP.DB_BASELINE`) 시점에 정리한 값입니다. ⚠ 표시 항목(교통영향평가·소방·지하안전·서울 심의 기준 등)은 개략값입니다.
 - 조례 수치는 서울특별시만 수록했습니다. 다른 지자체는 조례값을 직접 입력해야 합니다.
 - 용도 매트릭스는 국토계획법 시행령 별표를 대분류로 요약한 것입니다. 세부 용도와 규모 조건은 반영되지 않았습니다.
-- **DWG 파일**은 브라우저에서 [LibreDWG](https://www.gnu.org/software/libredwg/)(WebAssembly, GPL-3.0, 약 8MB)로 DXF로 바꿔 읽습니다. 처음 DWG를 열 때 jsDelivr에서 변환기를 한 번 받아오며(인터넷 필요), 오프라인으로 쓰려면 `@mlightcad/libredwg-web`의 `wasm/libredwg-web.js`·`libredwg-web.wasm`을 `js/lib/libredwg/`에 두면 그것을 먼저 씁니다. R13~2018 형식 정도를 읽으며, 읽지 못하는 파일은 CAD에서 DXF로 저장해 올려 주세요. 대지 구성(계획 대지경계)·주차 계획·3D 수치지형도 불러오기에서 DXF와 DWG를 모두 받습니다.
+- **DWG 파일**은 함께 배포하는 [acad-ts](https://github.com/node-projects/acad-ts)(MIT, `js/lib/acad-dwg.min.js`, 처음 DWG를 열 때만 불러옴)로 읽어 DXF로 바꿉니다(인터넷 불필요). 읽지 못하면 [LibreDWG](https://www.gnu.org/software/libredwg/)(WebAssembly, GPL-3.0)를 jsDelivr에서 받아 한 번 더 시도하며, `js/lib/libredwg/`에 `libredwg-web.js`·`libredwg-web.wasm`을 두면 그것을 먼저 씁니다. 그래도 안 되면 CAD에서 DXF로 저장해 올려 주세요. 대지 구성(계획 대지경계)·주차 계획·3D 수치지형도 불러오기에서 DXF와 DWG를 모두 받습니다.
+- **계획 대지경계 배치**: 도면이 TM 좌표면 그 자리에 놓고, 아니면 단위를 추정한 뒤 ① 방위표(블록 이름 NORTH·방위 등, 또는 'N' 문자가 든 블록·낱개 'N' 문자와 화살표)로 회전을 정하고 ② 지적 경계와 가장 많이 겹치도록 위치·회전을 미세 조정합니다. 방위표가 없고 경계가 직사각형처럼 대칭이면 방향이 뒤집힐 수 있어 경고를 띄웁니다. 정확히 맞추려면 [기준점 찍어 맞추기]로 도면 꼭짓점과 지적 꼭짓점을 차례로 눌러 짝을 지으세요(1쌍: 이동, 2쌍 이상: 회전까지 최소제곱으로 맞춤, 단위가 10배 단위로 틀렸으면 바로잡음).
+- DXF 한글: AutoCAD 2007 이후 DXF는 UTF-8, 그 이전은 $DWGCODEPAGE(ANSI_949면 CP949)로 읽고 `\U+XXXX` 표기도 풉니다.
 - 용적률 완화(공개공지, 기부채납, 지구단위 인센티브 등), 가로구역 높이는 아직 지원하지 않습니다.
 - 대지 분석의 교통량·보행 활력 지수는 도로 위계·시설 밀도로 만든 **추정치**입니다. 교통영향평가·상권 분석에는 실측·공식 자료를 쓰세요. OpenStreetMap 자료는 지역마다 완성도가 다릅니다. 브이월드 도시계획 레이어는 참고용이며 결정 내용은 고시문으로 확인해야 합니다.
 - 평면 구성·주차 배치는 볼륨 스터디용 개략 계산입니다(코어·피난·주차 구획은 설계에서 확정).

@@ -89,18 +89,18 @@ AP.SiteGeo = (() => {
     return { parts: union(rs), parcels: rs, missing: active(p).filter((x) => !x.ring || x.ring.length < 3).length };
   }
 
-  /* 계획 대지경계(5186 미터) */
+  /* 계획 대지경계(5186 미터) — 도면 원래 좌표 한 점 → 5186 */
+  function xform(b) {
+    const s = +b.scale || 1;
+    if (b.mode === 'tm') { const crs = b.crs || '5186'; return ([x, y]) => fwd(inv([x * s + (+b.dx || 0), y * s + (+b.dy || 0)], crs)); }
+    const [cx, cy] = b.c || F.centroid(b.raw), a = (+b.rot || 0) * Math.PI / 180, co = Math.cos(a), si = Math.sin(a);
+    const an = b.anchor || [0, 0];
+    return ([x, y]) => { const u = (x - cx) * s, v = (y - cy) * s; return [an[0] + u * co - v * si + (+b.dx || 0), an[1] + u * si + v * co + (+b.dy || 0)]; };
+  }
   function planM(p) {
     const b = p.site.planB;
     if (!b || !b.raw || b.raw.length < 3) return null;
-    const s = +b.scale || 1;
-    if (b.mode === 'tm') {
-      const crs = b.crs || '5186';
-      return b.raw.map(([x, y]) => fwd(inv([x * s + (+b.dx || 0), y * s + (+b.dy || 0)], crs)));
-    }
-    const [cx, cy] = b.c || F.centroid(b.raw), a = (+b.rot || 0) * Math.PI / 180, co = Math.cos(a), si = Math.sin(a);
-    const an = b.anchor || [0, 0];
-    return b.raw.map(([x, y]) => { const u = (x - cx) * s, v = (y - cy) * s; return [an[0] + u * co - v * si + (+b.dx || 0), an[1] + u * si + v * co + (+b.dy || 0)]; });
+    return b.raw.map(xform(b));
   }
 
   /* 계획에 쓸 대지경계: 계획 경계(적용 시) > 지적 합친 경계 > 없음 */
@@ -182,51 +182,117 @@ AP.SiteGeo = (() => {
     if (!rings.length) throw new Error('DXF에서 닫힌 폴리라인을 찾지 못했습니다. 대지경계선을 닫힌 폴리라인으로 그려 주세요.');
     rings.sort((a, b) => (BLAYER.test(b.l) - BLAYER.test(a.l)) || b.a - a.a);
     const cands = rings.slice(0, 12).map((x) => ({ l: x.l, a: x.a, r: x.r.map((q) => [+q[0].toFixed(4), +q[1].toFixed(4)]) }));
-    return { name, cands };
+    let north = null;
+    try { const nn = AP.DXF.north(dx); if (nn) north = { deg: Math.round(nn.ang * 180 / Math.PI * 100) / 100, how: nn.how }; } catch (e) { north = null; }
+    return { name, cands, north };
   }
-  function iou(A, B) {
-    const [x0, y0, x1, y1] = AP.Plan.bbox(A.concat(B));
-    const n = 50, dx = (x1 - x0) / n, dy = (y1 - y0) / n;
-    let i = 0, u = 0;
-    for (let a = 0; a < n; a++) for (let b = 0; b < n; b++) {
-      const q = [x0 + (a + 0.5) * dx, y0 + (b + 0.5) * dy], ia = F.inside(q, A), ib = F.inside(q, B);
-      if (ia && ib) i++; if (ia || ib) u++;
-    }
-    return u ? i / u : 0;
+  /* 지적 경계 안쪽 고정 표본점 → 겹침(IoU) 계산기 */
+  function overlap(cad, n = 120) {
+    const [x0, y0, x1, y1] = AP.Plan.bbox(cad), dx = (x1 - x0) / n, dy = (y1 - y0) / n, pts = [];
+    for (let a = 0; a < n; a++) for (let b = 0; b < n; b++) { const q = [x0 + (a + 0.5) * dx, y0 + (b + 0.5) * dy]; if (F.inside(q, cad)) pts.push(q); }
+    const cell = dx * dy, ca = Math.abs(F.area(cad));
+    return (pl) => {
+      if (!pl) return 0;
+      const [px0, py0, px1, py1] = AP.Plan.bbox(pl);
+      let k = 0;
+      for (const q of pts) if (q[0] >= px0 && q[0] <= px1 && q[1] >= py0 && q[1] <= py1 && F.inside(q, pl)) k++;
+      const I = k * cell, U = ca + Math.abs(F.area(pl)) - I;
+      return U > 0 ? I / U : 0;
+    };
   }
-  const edgeAngs = (r) => r.map((q, i) => { const n = r[(i + 1) % r.length]; return [Math.atan2(n[1] - q[1], n[0] - q[0]), F.dist(q, n)]; }).sort((a, b) => b[1] - a[1]).slice(0, 3).map((x) => x[0]);
+  const iou = (A, B) => overlap(B, 60)(A);
+  const edgeAngs = (r, k = 4) => r.map((q, i) => { const n = r[(i + 1) % r.length]; return [Math.atan2(n[1] - q[1], n[0] - q[0]), F.dist(q, n)]; }).sort((a, b) => b[1] - a[1]).slice(0, k).map((x) => x[0]);
+  const n180 = (d) => { d = ((d % 360) + 360) % 360; return d > 180 ? d - 360 : d; };
+  const r2 = (v) => Math.round(v * 100) / 100;
 
-  /* 넣은 경계를 지적 경계에 맞추기(좌표가 TM이면 그대로) */
+  /* 넣은 경계를 지적 경계에 맞추기
+   * 좌표가 TM이면 그대로. 아니면 단위 추정 → 회전(방위표가 있으면 방위표, 없으면 변 방향 후보) → 이동·회전 미세 조정 */
   function place(p, ci, force) {
     const b = p.site.planB, raw = b.cands[ci || 0].r;
-    b.ci = ci || 0; b.raw = raw; b.dx = 0; b.dy = 0; b.rot = 0; b.c = F.centroid(raw);
+    b.ci = ci || 0; b.raw = raw; b.dx = 0; b.dy = 0; b.rot = 0; b.c = F.centroid(raw); b.pairs = []; b.how = ''; b.ambig = false; b.err = null;
     const [x0, y0, x1, y1] = AP.Plan.bbox(raw);
     const tmM = x0 > 50000 && x1 < 1500000 && y0 > 50000 && y1 < 2500000 && x1 - x0 < 5000;
     const tmMM = x0 > 5e7 && x1 < 1.5e9 && y0 > 5e7 && y1 < 2.5e9;
-    if (force !== 'fit' && (tmM || tmMM || force === 'tm')) { b.mode = 'tm'; b.scale = tmMM ? 0.001 : 1; b.crs = AP.Proj.guess(x0 * b.scale, y0 * b.scale); b.fit = null; return; }
+    if (force !== 'fit' && (tmM || tmMM || force === 'tm')) { b.mode = 'tm'; b.scale = tmMM ? 0.001 : 1; b.crs = AP.Proj.guess(x0 * b.scale, y0 * b.scale); b.fit = null; b.how = '도면 좌표(TM)'; return; }
     b.mode = 'fit';
     const cad = cadastreM(p).parts[0];
     const A = Math.abs(F.area(raw));
+    const nr = b.north && b.useNorth !== false ? n180(90 - b.north.deg) : null;
     if (cad) {
       const ca = Math.abs(F.area(cad));
-      b.scale = [1, 0.01, 0.001].reduce((best, s) => (Math.abs(Math.log(A * s * s / ca)) < Math.abs(Math.log(A * best * best / ca)) ? s : best), 1);
+      if (!b.scaleSet) b.scale = [1, 0.01, 0.001].reduce((best, s) => (Math.abs(Math.log(A * s * s / ca)) < Math.abs(Math.log(A * best * best / ca)) ? s : best), 1);
       b.anchor = F.centroid(cad);
-      let best = { v: -1, rot: 0 };
-      for (const ap of edgeAngs(raw)) for (const ac of edgeAngs(cad)) for (let k = 0; k < 4; k++) {
-        const rot = ((ac - ap) * 180 / Math.PI + k * 90 + 720) % 360;
-        b.rot = rot;
-        const v = iou(planM(p), cad);
-        if (v > best.v) best = { v, rot };
+      const coarse = overlap(cad, 50), fine = overlap(cad, 120);
+      const ev = (f, rot, dx, dy) => { b.rot = rot; b.dx = dx; b.dy = dy; return f(planM(p)); };
+      let cands = [];
+      if (nr != null) cands = [nr];
+      else for (const ap of edgeAngs(raw)) for (const ac of edgeAngs(cad)) for (let k = 0; k < 4; k++) cands.push(n180((ac - ap) * 180 / Math.PI + k * 90));
+      const scored = [];
+      for (const rot of cands) if (!scored.some((x) => Math.abs(n180(x.rot - rot)) < 0.5)) scored.push({ rot, v: ev(coarse, rot, 0, 0) });
+      scored.sort((a, b) => b.v - a.v);
+      let best = { v: -1 };
+      const tried = [];
+      for (const c of scored.slice(0, 4)) {
+        let { rot } = c, dx = 0, dy = 0, v = ev(fine, rot, 0, 0), st = Math.sqrt(ca) / 6, rs = nr != null ? 0.5 : 2;
+        while (st > 0.03) {
+          let moved = false;
+          for (const [ax, ay, ar] of [[st, 0, 0], [-st, 0, 0], [0, st, 0], [0, -st, 0], [0, 0, rs], [0, 0, -rs]]) {
+            const nrot = rot + ar;
+            if (nr != null && Math.abs(n180(nrot - nr)) > 3) continue;
+            const w = ev(fine, nrot, dx + ax, dy + ay);
+            if (w > v + 1e-6) { v = w; rot = nrot; dx += ax; dy += ay; moved = true; }
+          }
+          if (!moved) { st /= 2; rs /= 2; }
+        }
+        tried.push({ v, rot });
+        if (v > best.v) best = { v, rot, dx, dy };
       }
-      b.rot = Math.round(best.rot * 100) / 100 % 360; if (b.rot > 180) b.rot = Math.round((b.rot - 360) * 100) / 100; b.fit = Math.round(best.v * 1000) / 10;
+      // 대칭 모양(직사각형 등)은 180° 뒤집어도 비슷하게 겹침 — 방위표 없으면 알림
+      b.ambig = nr == null && tried.some((x) => Math.abs(n180(x.rot - best.rot)) > 20 && x.v > best.v - 0.03);
+      b.rot = r2(n180(best.rot)); b.dx = r2(best.dx); b.dy = r2(best.dy); b.fit = Math.round(best.v * 1000) / 10;
+      b.how = nr != null ? `방위표(${b.north.how}) + 위치 맞춤` : '경계 모양으로 자동 맞춤';
     } else {
       const span = Math.max(x1 - x0, y1 - y0);
-      b.scale = span > 2000 ? 0.001 : span > 300 ? 0.01 : 1;
+      if (!b.scaleSet) b.scale = span > 2000 ? 0.001 : span > 300 ? 0.01 : 1;
       const ll = p.site.lon && p.site.lat ? [+p.site.lon, +p.site.lat] : null;
       b.anchor = ll ? fwd(ll) : [0, 0];
+      if (nr != null) { b.rot = r2(nr); b.how = `방위표(${b.north.how})`; }
       b.fit = null;
     }
   }
+
+  /* 기준점 쌍(도면 원래 좌표 r ↔ 5186 m)으로 위치 맞추기: 1쌍 이동, 2쌍 이상 회전+이동(최소제곱) */
+  function solvePairs(p) {
+    const b = p.site.planB, P = b.pairs || [];
+    if (!P.length) return;
+    if (b.mode === 'tm') { b.mode = 'fit'; b.c = F.centroid(b.raw); b.rot = 0; b.dx = 0; b.dy = 0; }
+    let s = +b.scale || 1;
+    const c = b.c || F.centroid(b.raw);
+    const U = () => P.map((q) => [(q.r[0] - c[0]) * s, (q.r[1] - c[1]) * s]);
+    let u = U(), rot = (+b.rot || 0) * Math.PI / 180;
+    const M = P.map((q) => q.m);
+    if (P.length >= 2) {
+      const mean = (A) => [0, 1].map((k) => A.reduce((acc, q) => acc + q[k], 0) / A.length);
+      const spread = (A, m) => A.reduce((acc, q) => acc + (q[0] - m[0]) ** 2 + (q[1] - m[1]) ** 2, 0);
+      const mm = mean(M);
+      let mu = mean(u);
+      const su = spread(u, mu), ratio = su > 0 ? Math.sqrt(spread(M, mm) / su) : 1;
+      // 단위가 10배 단위로 틀렸으면 바로잡음
+      for (const k of [10, 100, 1000, 0.1, 0.01, 0.001]) if (Math.abs(Math.log(ratio / k)) < 0.15) { s *= k; b.scale = s; b.scaleSet = true; u = U(); mu = mean(u); break; }
+      let sxx = 0, sxy = 0;
+      u.forEach((q, i) => { const ux = q[0] - mu[0], uy = q[1] - mu[1], mx = M[i][0] - mm[0], my = M[i][1] - mm[1]; sxx += ux * mx + uy * my; sxy += ux * my - uy * mx; });
+      rot = Math.atan2(sxy, sxx);
+    }
+    const co = Math.cos(rot), si = Math.sin(rot);
+    const t = [0, 1].map((k) => P.reduce((a, q, i) => a + M[i][k] - (k ? u[i][0] * si + u[i][1] * co : u[i][0] * co - u[i][1] * si), 0) / P.length);
+    b.rot = r2(n180(rot * 180 / Math.PI)); b.anchor = t; b.dx = 0; b.dy = 0; b.c = c;
+    const f = xform(b);
+    b.err = P.length >= 2 ? Math.sqrt(P.reduce((a, q) => a + F.dist(f(q.r), q.m) ** 2, 0) / P.length) : null;
+    const cad = cadastreM(p).parts[0];
+    b.fit = cad ? Math.round(iou(planM(p), cad) * 1000) / 10 : null;
+    b.how = `기준점 ${P.length}쌍`;
+  }
+  const PICK = { on: false, a: null };
 
   /* ── 화면(01 대지 탭 안의 카드) ─────────────── */
   function preview(p, B) {
@@ -245,6 +311,27 @@ AP.SiteGeo = (() => {
     });
     if (B.cad) s += `<path d="${P(B.cad)}" fill="none" stroke="#c0392b" stroke-width="${2.4 * u}" ${B.src === 'plan' ? `stroke-dasharray="${5 * u} ${3 * u}" opacity=".6"` : ''}/>`;
     if (B.planM) s += `<path d="${P(B.planM)}" fill="#1f4e7922" stroke="#1f4e79" stroke-width="${2.4 * u}" ${B.src === 'plan' ? '' : `stroke-dasharray="${5 * u} ${3 * u}"`}/>`;
+    const pb = p.site.planB;
+    if (pb && pb.raw && B.planM) {
+      // 기준점 쌍: 지적 쪽 점(빨강)과 도면 쪽 점(파랑)을 선으로 잇고 번호
+      const f = xform(pb);
+      (pb.pairs || []).forEach((q, i) => {
+        const a = f(q.r), m = q.m;
+        s += `<line x1="${a[0]}" y1="${-a[1]}" x2="${m[0]}" y2="${-m[1]}" stroke="#e67e22" stroke-width="${1.5 * u}"/><circle cx="${m[0]}" cy="${-m[1]}" r="${5 * u}" fill="#e67e22"/><text x="${m[0] + 7 * u}" y="${-m[1] - 7 * u}" font-size="${12 * u}" font-weight="700" fill="#e67e22">${i + 1}</text>`;
+      });
+      if (PICK.on) {
+        // 지금 고를 쪽을 위에 그리고, 다른 쪽은 누를 수 없게(겹친 꼭짓점 대비)
+        let cs = '', ps = '';
+        const seen = new Set();
+        for (const r of [...B.parcelsM, ...(B.cad ? [B.cad] : [])]) for (const q of r) {
+          const k = q[0].toFixed(2) + ',' + q[1].toFixed(2);
+          if (seen.has(k)) continue; seen.add(k);
+          cs += `<circle class="sg-v c ${PICK.a == null ? 'dim' : ''}" data-sg-v="c" data-x="${q[0]}" data-y="${q[1]}" cx="${q[0]}" cy="${-q[1]}" r="${6 * u}" stroke-width="${1.5 * u}"/>`;
+        }
+        B.planM.forEach((q, i) => { ps += `<circle class="sg-v p ${PICK.a === i ? 'on' : PICK.a != null ? 'dim' : ''}" data-sg-v="p" data-i="${i}" cx="${q[0]}" cy="${-q[1]}" r="${7 * u}" stroke-width="${1.5 * u}"/>`; });
+        s += PICK.a == null ? cs + ps : ps + cs;
+      }
+    }
     s += F.north(x1 + pad * 0.55, -y1 - pad * 0.3, pad * 0.5) + F.scaleBar(x0, -y0 + pad * 0.6, Math.max(W, H) * 0.5, 1, 10 * u);
     return `<svg class="sg-svg" viewBox="${x0 - pad} ${-y1 - pad} ${W} ${H}" xmlns="http://www.w3.org/2000/svg" font-family="Pretendard, sans-serif">${s}</svg>`;
   }
@@ -275,7 +362,7 @@ AP.SiteGeo = (() => {
       </tbody><tfoot><tr><th colspan="4">합계 ${L.filter(inc).length}필지</th><th class="num">${fmt(cadSum)}</th><th colspan="2">${(s.zones || []).map((z) => `${esc((AP.zoneByCode(z.zone) || {}).name || z.zone)} ${fmt(z.area)}㎡`).join(' · ')}</th><th class="num">${fmt(exSum)}</th><th colspan="2"></th></tr></tfoot></table>` : '<p class="muted small">필지가 없습니다. 주소를 검색해 대지를 고르면 첫 필지가 들어갑니다.</p>'}
       ${multiZone ? `<p class="small sg-note">용도지역이 둘 이상입니다 — 건폐율·용적률은 면적 비율 가중평균으로 산정하고(국토계획법 제84조), 그 밖의 건축 제한은 가장 넓은 용도지역(${esc(AP.zoneByCode(s.zones[0].zone).name)}) 기준입니다. ${Math.min(...s.zones.map((z) => z.area)) > 330 ? '가장 작은 부분이 330㎡를 넘어 각 부분에 해당 용도지역 규정이 따로 적용됩니다(건축물 배치 확인).' : ''}</p>` : ''}
       ${L.length ? `<div class="sg-two">
-        <div class="sg-fig">${preview(p, B) || '<p class="muted small" style="padding:20px">필지 경계가 없습니다. 브이월드 인증키가 있으면 [필지 경계 불러오기]로 지적 경계를 받아 대지경계선을 그립니다.</p>'}</div>
+        <div class="sg-fig ${PICK.on ? 'pick' : ''}">${PICK.on ? `<div class="sg-pickbar">${PICK.a == null ? '① 도면(파란 선)의 꼭짓점을 누르세요' : '② 같은 위치의 지적(빨간 점) 꼭짓점을 누르세요'} · 1쌍은 이동, 2쌍 이상은 회전까지 맞춥니다</div>` : ''}${preview(p, B) || '<p class="muted small" style="padding:20px">필지 경계가 없습니다. 브이월드 인증키가 있으면 [필지 경계 불러오기]로 지적 경계를 받아 대지경계선을 그립니다.</p>'}</div>
         <div>
           <table class="tbl"><tbody>
             <tr><th>지적 면적 합계</th><td class="num">${fmt(cadSum)} ㎡${B.cadArea ? ` <span class="muted small">(경계 도형 ${fmt(B.cadArea)}㎡)</span>` : ''}</td></tr>
@@ -298,7 +385,14 @@ AP.SiteGeo = (() => {
               <label class="fld"><span>동쪽 이동</span><input type="number" step="0.1" data-sg-b="dx" value="${esc(pb.dx || 0)}"><em>m</em></label>
               <label class="fld"><span>북쪽 이동</span><input type="number" step="0.1" data-sg-b="dy" value="${esc(pb.dy || 0)}"><em>m</em></label>
             </div>
-            <p class="small">계획 대지 ${fmt(B.planM ? Math.abs(F.area(B.planM)) : 0)}㎡${pb.mode === 'fit' && pb.fit != null ? ` · 지적과 겹침 ${fmt(pb.fit, 1)}%` : ''} <button class="small" data-sg="refit">다시 자동 맞춤</button></p>
+            <p class="small">계획 대지 ${fmt(B.planM ? Math.abs(F.area(B.planM)) : 0)}㎡${pb.fit != null ? ` · 지적과 겹침 ${fmt(pb.fit, 1)}%` : ''}${pb.how ? ` · <span class="muted">${esc(pb.how)}</span>` : ''}${pb.err != null && (pb.pairs || []).length > 1 ? ` · 기준점 오차 ${fmt(pb.err, 2)}m` : ''}</p>
+            ${pb.ambig && !(pb.pairs || []).length ? '<p class="small sg-warn">경계 모양이 대칭에 가까워 방향(예: 180° 뒤집힘)이 확실하지 않습니다. 방위표를 넣거나 기준점 두 쌍을 찍어 확인하세요.</p>' : ''}
+            <p class="small">${pb.north ? `방위표 인식: ${esc(pb.north.how)} — 도면에서 북쪽이 ${fmt(n180(pb.north.deg - 90), 1)}° 돌아가 있음 <label class="chk"><input type="checkbox" data-sg-b="useNorth" ${pb.useNorth !== false ? 'checked' : ''}> 방위표로 회전</label>` : '<span class="muted">방위표를 찾지 못했습니다(블록 이름 NORTH·방위 또는 블록 안 \'N\' 문자). 아래 기준점으로 맞출 수 있습니다.</span>'}</p>
+            <div class="row gap wrap">
+              <button class="small ${PICK.on ? 'primary' : ''}" data-sg="pick">${PICK.on ? '기준점 찍기 끝' : '기준점 찍어 맞추기'}</button>
+              ${(pb.pairs || []).length ? `<button class="small" data-sg="pick-undo">마지막 기준점 취소</button><button class="small" data-sg="pick-clear">기준점 모두 지우기</button>` : ''}
+              <button class="small" data-sg="refit">다시 자동 맞춤</button>
+            </div>
           </div>` : ''}
         </div>
       </div>` : ''}
@@ -319,6 +413,18 @@ AP.SiteGeo = (() => {
   }
 
   document.addEventListener('click', (e) => {
+    const v = ctx && PICK.on && e.target.closest && e.target.closest('[data-sg-v]');
+    if (v) {
+      const p = cur(), pb = p.site.planB;
+      if (!pb) return;
+      if (v.dataset.sgV === 'p') { PICK.a = PICK.a === +v.dataset.i ? null : +v.dataset.i; return ctx.render(); }
+      if (PICK.a == null) return ctx.toast('먼저 도면(파란 선) 쪽 꼭짓점을 누르세요.');
+      pb.pairs = pb.pairs || [];
+      pb.pairs.push({ r: pb.raw[PICK.a], m: [+v.dataset.x, +v.dataset.y] });
+      PICK.a = null;
+      solvePairs(p);
+      return commit(p, pb.pairs.length === 1 ? '기준점 1쌍 — 위치를 옮겼습니다. 한 쌍 더 찍으면 회전도 맞춥니다.' : `기준점 ${pb.pairs.length}쌍으로 회전·위치를 맞췄습니다.`);
+    }
     const b = e.target.closest('[data-sg]');
     if (!b || !ctx) return;
     const p = cur(), act = b.dataset.sg;
@@ -326,7 +432,14 @@ AP.SiteGeo = (() => {
     if (act === 'add-manual') { list(p).push({ id: uid(), jibun: '', area: '', zone: p.site.zone || '', flags: [], landUse: [], include: true, excl: '', ring: null }); return commit(p); }
     if (act === 'geom') return fetchGeom(p);
     if (act === 'plan-del') { delete p.site.planB; return commit(p, '계획 대지경계를 지웠습니다. 지적 경계로 계획합니다.'); }
-    if (act === 'refit') { place(p, +p.site.planB.ci || 0, p.site.planB.mode); return commit(p); }
+    if (act === 'refit') { PICK.on = false; PICK.a = null; place(p, +p.site.planB.ci || 0, p.site.planB.mode); return commit(p); }
+    if (act === 'pick') { PICK.on = !PICK.on; PICK.a = null; return ctx.render(); }
+    if (act === 'pick-undo' || act === 'pick-clear') {
+      const pb = p.site.planB;
+      if (act === 'pick-undo') pb.pairs.pop(); else pb.pairs = [];
+      if (pb.pairs.length) solvePairs(p); else place(p, +pb.ci || 0, pb.mode);
+      return commit(p);
+    }
   });
   document.addEventListener('change', async (e) => {
     const t = e.target;
@@ -342,6 +455,8 @@ AP.SiteGeo = (() => {
       const p = cur(), b = p.site.planB, k = t.dataset.sgB;
       if (!b) return;
       if (k === 'on') b.on = t.checked;
+      else if (k === 'useNorth') { b.useNorth = t.checked; place(p, +b.ci || 0, 'fit'); }
+      else if (k === 'scale') { b.scale = +t.value; b.scaleSet = true; if ((b.pairs || []).length) solvePairs(p); else if (b.mode === 'fit') place(p, +b.ci || 0, 'fit'); }
       else if (k === 'ci') place(p, +t.value, b.mode);
       else if (k === 'mode') place(p, +b.ci || 0, t.value);
       else if (k === 'crs') b.crs = t.value;
@@ -353,9 +468,11 @@ AP.SiteGeo = (() => {
       try {
         if (/\.dwg$/i.test(f.name)) ctx.toast('DWG를 DXF로 변환하는 중…');
         const d = readDXF(await AP.DXF.readFile(f.name, await f.arrayBuffer()), f.name);
-        p.site.planB = { name: f.name, cands: d.cands, on: true };
+        p.site.planB = { name: f.name, cands: d.cands, north: d.north, on: true };
+        PICK.on = false; PICK.a = null;
         place(p, 0);
-        commit(p, p.site.planB.mode === 'tm' ? '도면 좌표(TM)로 계획 대지경계를 놓았습니다.' : `지적 경계에 맞춰 놓았습니다${p.site.planB.fit != null ? `(겹침 ${p.site.planB.fit}%)` : ''}. 회전·이동으로 고칠 수 있습니다.`);
+        const pb = p.site.planB;
+        commit(p, pb.mode === 'tm' ? '도면 좌표(TM)로 계획 대지경계를 놓았습니다.' : `${pb.north ? '방위표를 찾아 회전하고 ' : ''}지적 경계에 맞춰 놓았습니다${pb.fit != null ? `(겹침 ${pb.fit}%)` : ''}. 어긋나면 [기준점 찍어 맞추기]로 꼭짓점 두 쌍을 찍으세요.`);
       } catch (err) { ctx.toast(err.message); }
       t.value = '';
     }
@@ -363,5 +480,5 @@ AP.SiteGeo = (() => {
 
   function bind(c) { ctx = c; }
 
-  return { list, active, union, boundary, project, localRing, sync, label, card, bind, readDXF, place, planM, cadastreM };
+  return { list, active, union, boundary, project, localRing, sync, label, card, bind, readDXF, place, planM, cadastreM, solvePairs, xform };
 })();

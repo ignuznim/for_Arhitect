@@ -669,3 +669,11 @@ body.tab-model main { flex: 1; min-height: 0; max-width: none; padding: 0; }
 .sg-plan { border: 1px solid var(--line); padding: 8px 10px; margin-top: 8px; }
 .sg-plan .grid4 { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 6px; }
 @media (max-width: 1100px) { .sg-two { grid-template-columns: 1fr; } }
+.sg-fig.pick svg { max-height: 640px; cursor: crosshair; }
+.sg-pickbar { background: #fff4e5; border-bottom: 1px solid #f0c58a; padding: 6px 10px; font-size: 12px; font-weight: 600; color: #8a4b00; }
+.sg-v { cursor: pointer; fill: #fff; }
+.sg-v.c { stroke: #c0392b; }
+.sg-v.p { stroke: #1f4e79; fill: #dbe7f3; }
+.sg-v.on { fill: #e67e22; stroke: #e67e22; }
+.sg-v.dim { opacity: .35; pointer-events: none; }
+.sg-v:hover { fill: #e67e22; opacity: 1; }
