@@ -261,6 +261,7 @@ function rebuild(resetView) {
   const terrain = new THREE.Mesh(geo, new THREE.MeshLambertMaterial(tinted ? { vertexColors: true, side: THREE.DoubleSide } : { color: M3.catById('terrain').color, side: THREE.DoubleSide }));
   terrain.receiveShadow = true;
   group('terrain').add(terrain);
+  S.terrMesh = terrain;
 
   if (S.data) {
     const D = S.data;
@@ -332,6 +333,7 @@ function rebuild(resetView) {
   ensureDesign();
   visibility();
   applyStyle();
+  applyDrape();
   if (resetView || !S.viewSet) view(S.viewKind || '3d');
   panel();
   empty();
@@ -1357,4 +1359,45 @@ function onClick(e) {
   }
 }
 
-AP.Site3D = { mount, unmount, reload: () => reload(), busy: () => !!(S && S.busy) };
+/* ── 대지 분석 드레이프: 다이어그램(평면 지도) 그림을 지형면에 입힌다 ──
+ *  spec = { canvas, E(그림 반폭 m), origin5186([x,y] 다이어그램 원점) } 또는 null
+ *  다이어그램 좌표 = 이 모형 좌표 + (모형 원점 − 다이어그램 원점), 둘 다 EPSG:5186 미터로 맞춘다. */
+function setDrape(spec) { if (!S) return; S.drapeSpec = spec; applyDrape(); draw(); }
+function applyDrape() {
+  if (S.drapeMesh) { S.drapeMesh.parent && S.drapeMesh.parent.remove(S.drapeMesh); S.drapeMesh.geometry.dispose(); if (S.drapeMesh.material.map) S.drapeMesh.material.map.dispose(); S.drapeMesh.material.dispose(); S.drapeMesh = null; }
+  const sp = S.drapeSpec, tm = S.terrMesh;
+  if (!sp || !sp.canvas || !tm || !S.p) return;
+  const crs = S.p.model.crs || '5186';
+  let c0 = S.c0 || [0, 0];
+  if (crs !== '5186') { const ll = AP.Proj.inverse(c0[0], c0[1], crs); c0 = AP.Proj.forward(ll[0], ll[1], '5186'); }
+  const ox = c0[0] - sp.origin5186[0], oy = c0[1] - sp.origin5186[1], E = sp.E;
+  const src = tm.geometry.index ? tm.geometry : null;
+  const pos0 = tm.geometry.attributes.position;
+  const pos = new Float32Array(pos0.count * 3), uv = new Float32Array(pos0.count * 2), ok = new Uint8Array(pos0.count);
+  for (let i = 0; i < pos0.count; i++) {
+    const x = pos0.getX(i), y = pos0.getY(i), z = pos0.getZ(i);
+    pos[i * 3] = x; pos[i * 3 + 1] = y; pos[i * 3 + 2] = z + 0.25;
+    const u = (x + ox + E) / (2 * E), v = (y + oy + E) / (2 * E);
+    uv[i * 2] = u; uv[i * 2 + 1] = v; ok[i] = u >= 0 && u <= 1 && v >= 0 && v <= 1 ? 1 : 0;
+  }
+  const idx = [];
+  const tri = (a, b, c) => { if (ok[a] && ok[b] && ok[c]) idx.push(a, b, c); };
+  if (src) { const I = src.index; for (let i = 0; i < I.count; i += 3) tri(I.getX(i), I.getX(i + 1), I.getX(i + 2)); }
+  else for (let i = 0; i < pos0.count; i += 3) tri(i, i + 1, i + 2);
+  if (!idx.length) return;
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  geo.setIndex(idx);
+  const tex = new THREE.CanvasTexture(sp.canvas);
+  tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8;
+  const mat = new THREE.MeshLambertMaterial({ map: tex, transparent: true, opacity: sp.opacity ?? 0.92, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, side: THREE.DoubleSide });
+  S.drapeMesh = new THREE.Mesh(geo, mat);
+  S.drapeMesh.receiveShadow = true;
+  S.drapeMesh.renderOrder = 1;
+  S.model.add(S.drapeMesh);
+}
+/* 다른 화면(다이어그램)에서 p.model을 고친 뒤 다시 그리기 */
+function sync(p) { if (!S || !S.root) return; S.p = p; settings(p); rebuild(false); }
+
+AP.Site3D = { setDrape, sync, mount, unmount, reload: () => reload(), busy: () => !!(S && S.busy) };

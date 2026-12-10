@@ -22,7 +22,7 @@ AP.SARender = (() => {
   const DEF = {
     paper: '#ffffff', ground: '#f7f6f3', ink: '#26282b', mute: '#7b7e82', faint: '#b9b7b2',
     site: '#c8463a', siteInk: '#2b2b2b',
-    cat: { arch: '#ad9f8a', trans: '#cc7a52', land: '#8fa982', hydro: '#7fa3bd', topo: '#6b7075', sun: '#d9a93f', walk: '#c48aa6', wind: '#8796ad', view: '#7d8ea3', noise: '#b07a72', use: '#ad9f8a', site: '#c8463a' },
+    cat: { arch: '#ad9f8a', trans: '#cc7a52', land: '#8fa982', hydro: '#7fa3bd', topo: '#6b7075', sun: '#d9a93f', walk: '#c48aa6', wind: '#8796ad', view: '#7d8ea3', noise: '#b07a72', com: '#b5838f', plan: '#8d8bb0', use: '#ad9f8a', site: '#c8463a' },
     use: { res: '#efd5b8', com: '#efb9a8', off: '#b8cde0', pub: '#cbbcdf', edu: '#efe1a2', cul: '#dcbad2', ind: '#cbc5b6', etc: '#e3e0da' },
     lineScale: 1, opacity: 1, fontScale: 1, labels: true, emph: {},
   };
@@ -41,7 +41,7 @@ AP.SARender = (() => {
     const C = T.cat, ink = T.ink, S = T.site;
     const c = (k, t = 0) => (t >= 0 ? tint(C[k], t) : shade(C[k], -t));
     const [grp] = role.split('.');
-    const catOf = { loc: 'site', ctx: 'arch', fig: 'arch', use: 'use', road: 'trans', tr: 'trans', acc: 'trans', ts: 'trans', walk: 'walk', topo: 'topo', slope: 'topo', hyd: 'hydro', land: 'land', sun: 'sun', wind: 'wind', view: 'view', noise: 'noise', pot: 'site', str: 'arch' }[grp];
+    const catOf = { ov: 'site', com: 'com', pl: 'plan', flow: 'trans', pt: 'trans', heat: role.split('.')[1], loc: 'site', ctx: 'arch', fig: 'arch', use: 'use', road: 'trans', tr: 'trans', acc: 'trans', ts: 'trans', walk: 'walk', topo: 'topo', slope: 'topo', hyd: 'hydro', land: 'land', sun: 'sun', wind: 'wind', view: 'view', noise: 'noise', pot: 'site', str: 'arch' }[grp];
     const e = T.emph[catOf] || 1;
     const R = {
       site: { fill: S, op: 0.92, stroke: T.siteInk, sw: 1.1 },
@@ -106,10 +106,29 @@ AP.SARender = (() => {
       'str.view': { stroke: c('view', -0.4), sw: 2.2, dash: '8 3', arrow: true }, 'str.green': { stroke: c('land', -0.35), sw: 2.8, arrow: true },
       'str.buffer': { stroke: c('noise', 0), sw: 7, op: 0.75 }, 'str.sun': { stroke: c('sun', 0), sw: 7, op: 0.75 }, 'str.wind': { stroke: c('wind', 0), sw: 7, op: 0.75 },
       'str.zone': { fill: tint(S, 0.88), pat: ['hatch', tint(S, 0.4)], stroke: S, sw: 0.9, dash: '4 2' },
+      // 매스 스터디 · 동지 그늘(겹쳐 그리기)
+      'ov.sh1': { fill: '#cdd6e4', op: 0.8 }, 'ov.sh2': { fill: '#9fb1cd', op: 0.8 }, 'ov.sh3': { fill: '#6c86b0', op: 0.8 }, 'ov.sh4': { fill: '#3a5585', op: 0.8 },
+      'ov.env1': { fill: tint(S, 0.8), op: 0.55 }, 'ov.env2': { fill: tint(S, 0.88), op: 0.55 }, 'ov.env3': { fill: tint(S, 0.95), op: 0.55 },
+      'ov.m1': { fill: '#ebe6df', stroke: '#ebe6df', sw: 0.2 }, 'ov.m2': { fill: '#d3ccc2', stroke: '#d3ccc2', sw: 0.2 }, 'ov.m3': { fill: '#aea598', stroke: '#aea598', sw: 0.2 }, 'ov.m4': { fill: '#7f776c', stroke: '#7f776c', sw: 0.2 },
+      'ov.fp': { fill: 'none', stroke: S, sw: 1.4 },
+      // 교통 · 상권 · 계획
+      'pt.st': { mk: 'station', r: 4.6, fill: '#fff', stroke: ink, sw: 1.5 }, 'pt.bus': { mk: 'square', r: 2, fill: '#fff', stroke: ink, sw: 0.7 },
+      'pt.iso': { stroke: ink, sw: 0.5, dash: '2 2' },
+      'com.pt': { mk: 'circle', r: 1.2, fill: shade(C.com, 0.35), op: 0.8 }, 'com.peak': { mk: 'circle', r: 3.2, fill: '#fff', stroke: shade(C.com, 0.4), sw: 1.2 },
+      'flow.road': { stroke: '#d8d5cf', sw: 0.5 }, 'flow.cnt': { mk: 'square', r: 3, fill: '#fff', stroke: ink, sw: 1 },
+      'pl.dupa': { fill: tint(C.plan, 0.82), op: 0.75, pat: ['hatch', tint(C.plan, 0.2)], stroke: shade(C.plan, 0.15), sw: 0.9, dash: '5 2' },
+      'pl.restrict': { fill: 'none', pat: ['cross', tint(C.plan, 0.1)], stroke: shade(C.plan, 0.25), sw: 0.9, dash: '2 2' },
+      'pl.gb': { fill: tint(C.land, 0.6), op: 0.6, pat: ['grass', shade(C.land, 0.2)], stroke: shade(C.land, 0.3), sw: 0.8 },
+      'pl.lu.res': { fill: '#efe3c8', op: 0.7 }, 'pl.lu.com': { fill: '#f0d2cc', op: 0.7 }, 'pl.lu.ind': { fill: '#ddd6e8', op: 0.7 }, 'pl.lu.pub': { fill: '#dbe6f2', op: 0.7 }, 'pl.lu.green': { fill: '#d7e8cc', op: 0.7 }, 'pl.lu.cons': { fill: '#fff', pat: ['hatch', '#c9b98a'], stroke: '#c9b98a', sw: 0.5 },
+      'pl.dev': { mk: 'circle', r: 5, fill: '#fff', stroke: shade(C.plan, 0.3), sw: 1.6 }, 'pl.devArrow': { stroke: shade(C.plan, 0.3), sw: 1.2, dash: '4 2', arrow: true },
       'base.road': { stroke: '#cfccc6', sw: 3 }, 'base.green': { fill: tint(C.land, 0.72) }, 'base.water': { fill: tint(C.hydro, 0.7) },
     };
     let s = R[role];
     if (!s && grp === 'use') s = { fill: T.use[role.split('.')[1]] || '#e3e0da', stroke: '#ffffff', sw: 0.35 };
+    // 히트맵 칸: heat.<범주>.<1~6>  — 옅은 색에서 진한 색으로(같은 색상 계열, 채도 낮게)
+    if (!s && grp === 'heat') { const [, k2, lv] = role.split('.'); const base = C[k2] || C.trans, t = [0.9, 0.78, 0.62, 0.45, 0.25, 0][Math.max(0, Math.min(5, +lv - 1))]; s = { fill: +lv >= 6 ? shade(base, 0.15) : tint(base, t), op: 0.88 }; }
+    // 교통량 흐름 선: flow.<1~5> — 굵기는 추정 교통량 등급, 실제 폭 아님
+    if (!s && grp === 'flow') { const lv = +role.split('.')[1]; s = { stroke: tint(C.trans, [0.6, 0.42, 0.25, 0.08, 0][lv - 1] ?? 0.5), sw: [1, 2, 3.4, 5, 7][lv - 1] || 1, cap: 'round' }; }
     if (!s) s = { stroke: ink, sw: 0.8 };
     s = { ...s };
     s.sw = (s.sw || 0) * T.lineScale * (e > 1 ? 1 + (e - 1) * 0.6 : e < 1 ? 0.85 : 1);
@@ -257,12 +276,12 @@ AP.SARender = (() => {
   }
 
   /* 라벨 배치(겹치면 옮기거나 생략) */
-  const LBL = { 'lbl.lm': [9.5, 600], 'lbl.st': [10, 700], 'lbl.road': [8, 500], 'lbl.contour': [7.5, 500], 'lbl.spot': [8.5, 600], 'lbl.water': [9, 500], 'lbl.green': [9, 500], 'lbl.walk': [8.5, 700], 'lbl.poi': [8.5, 500], 'lbl.ring': [8, 400], 'lbl.sun': [9, 700], 'lbl.sunh': [7.5, 500], 'lbl.sunalt': [7.5, 400], 'lbl.wind': [9, 700], 'lbl.view': [9, 700], 'lbl.rel': [8.5, 600], 'lbl.str': [10, 700] };
+  const LBL = { 'lbl.mass': [10, 700], 'lbl.com': [9, 700], 'lbl.pl': [9, 700], 'lbl.flow': [8.5, 600], 'lbl.lm': [9.5, 600], 'lbl.st': [10, 700], 'lbl.road': [8, 500], 'lbl.contour': [7.5, 500], 'lbl.spot': [8.5, 600], 'lbl.water': [9, 500], 'lbl.green': [9, 500], 'lbl.walk': [8.5, 700], 'lbl.poi': [8.5, 500], 'lbl.ring': [8, 400], 'lbl.sun': [9, 700], 'lbl.sunh': [7.5, 500], 'lbl.sunalt': [7.5, 400], 'lbl.wind': [9, 700], 'lbl.view': [9, 700], 'lbl.rel': [8.5, 600], 'lbl.str': [10, 700] };
   function placeLabels(C, lbls, pr, box, sc = 1) {
     const placed = [], out = [];
     const hit = (b) => placed.some((q) => b[0] < q[2] && b[2] > q[0] && b[1] < q[3] && b[3] > q[1]) || b[0] < box[0] || b[2] > box[2] || b[1] < box[1] || b[3] > box[3];
     const colorOf = (role) => ({ 'lbl.water': shade(C.T.cat.hydro, 0.35), 'lbl.green': shade(C.T.cat.land, 0.4), 'lbl.walk': shade(C.T.cat.walk, 0.35), 'lbl.sun': shade(C.T.cat.sun, 0.35), 'lbl.sunh': shade(C.T.cat.sun, 0.35), 'lbl.sunalt': shade(C.T.cat.sun, 0.2), 'lbl.wind': shade(C.T.cat.wind, 0.4), 'lbl.view': shade(C.T.cat.view, 0.4), 'lbl.contour': shade(C.T.cat.topo, 0.1), 'lbl.road': shade(C.T.cat.trans, 0.35) }[role] || C.T.ink);
-    const pri = (f) => ({ 'lbl.st': 0, 'lbl.str': 0, 'lbl.wind': 1, 'lbl.view': 1, 'lbl.lm': 2, 'lbl.road': 3 }[f.role] ?? 4);
+    const pri = (f) => ({ 'lbl.mass': 0, 'lbl.st': 0, 'lbl.str': 0, 'lbl.wind': 1, 'lbl.view': 1, 'lbl.lm': 2, 'lbl.road': 3 }[f.role] ?? 4);
     for (const f of lbls.slice().sort((a, b) => pri(a) - pri(b))) {
       const [size, fw] = LBL[f.role] || [9, 500], fsz = size * sc;
       const txt = C.val(f.tid, f.text);
@@ -578,39 +597,8 @@ AP.SARender = (() => {
     const lx = W - 300;
     // 맨 아래: 현황(실제 지형 + 건물 매스)
     const pjB = isoP(ox, baseY, k, k);
-    let bottom = '';
     const z0 = g ? g.lo : 0;
-    if (g) bottom += terrainBlock(C, g, pjB, ex, z0, { base: -24 / k, cell: hillCol(C, g.step, ex), face: '#efece6' });
-    else bottom += plateSvg(C, pjB, E, 0, '#f7f6f2', 10);
-    const zAt = (q) => (g ? (g.at(Math.max(-E, Math.min(E, q[0])), Math.max(-E, Math.min(E, q[1]))) - z0) * ex : 0);
-    const drape = (pts) => densify(pts, Math.max(8, E / 40));
-    const pjD = (q) => pjB(q, zAt(q));
-    // 지형 위 녹지·물·도로
-    const osm = ctx.osm;
-    if (osm) {
-      for (const gr of osm.green) if (G.near(gr.ring, E)) { const r = G.clipPoly(gr.ring, E); if (r) bottom += `<path d="${dPath(drape(r.concat([r[0]])), pjD, true)}" fill="${tint(T.cat.land, 0.55)}" fill-opacity=".85"/>`; }
-      for (const w of osm.waterA) if (G.near(w.ring, E)) { const r = G.clipPoly(w.ring, E); if (r) bottom += `<path d="${dPath(drape(r.concat([r[0]])), pjD, true)}" fill="${tint(T.cat.hydro, 0.45)}"/>`; }
-      for (const w of osm.waterL) if (!w.tunnel) for (const q of G.clipLine(w.pts, E)) bottom += `<path d="${dPath(drape(q), pjD)}" fill="none" stroke="${tint(T.cat.hydro, 0.3)}" stroke-width="${n1(Math.max(0.8, w.w * k))}"/>`;
-      for (const r of osm.roads) if (!r.tunnel && r.r <= 8) for (const q of G.clipLine(r.pts, E)) bottom += `<path d="${dPath(drape(q), pjD)}" fill="none" stroke="#ffffff" stroke-width="${n1(Math.max(0.7, r.w * k * 0.9))}" stroke-linecap="round"/>`;
-    }
-    // 건물 매스(층수×3.3m, 높이 미상은 낮은 윤곽만)
-    const blds = ctx.blds.filter((b) => Math.abs(b.c[0]) < E - 2 && Math.abs(b.c[1]) < E - 2).sort((a, b) => (b.c[0] + b.c[1]) - (a.c[0] + a.c[1]));
-    for (const b of blds) {
-      const r0 = G.clipPoly(b.ring, E); if (!r0) continue;
-      const r = G.area(r0) < 0 ? r0.slice().reverse() : r0;
-      const zb = zAt(b.c), h = (b.h || 0) * (o.isoH || 1);
-      if (!h) { bottom += `<path d="${dPath(r, (q) => pjB(q, zb), true)}" fill="none" stroke="#bdb8af" stroke-width=".4"/>`; continue; }
-      let walls = '';
-      for (let i = 0; i < r.length; i++) {
-        const a = r[i], c2 = r[(i + 1) % r.length];
-        const nx = c2[1] - a[1], ny = -(c2[0] - a[0]);   // 바깥 법선
-        if (nx + ny > 0) continue;                       // 보는 쪽(남서)을 향한 벽만
-        const p = [pjB(a, zb), pjB(c2, zb), pjB(c2, zb + h), pjB(a, zb + h)];
-        walls += `<path d="M${p.map((q) => q.map(n1).join(' ')).join('L')}Z" fill="${nx < ny ? '#e9e6e0' : '#d9d5ce'}" stroke="#8e897f" stroke-width=".3"/>`;
-      }
-      bottom += walls + `<path d="${dPath(r, (q) => pjB(q, zb + h), true)}" fill="#fbfaf7" stroke="#8e897f" stroke-width=".35"/>`;
-    }
-    if (ctx.site) bottom += `<path d="${dPath(ctx.site.ring, (q) => pjB(q, zAt(q) + 0.5), true)}" fill="${T.site}" stroke="${T.siteInk}" stroke-width=".8"/>`;
+    const { svg: bottom, zAt } = baseBlock(C, ctx, E, g, ex, pjB, k, o, { faceBase: -24 / k });
     // 분석 판(위→아래 순서로 정의, 아래→위로 그림)
     const plates = [];
     layers.forEach(({ an, res }, i) => {
@@ -674,6 +662,58 @@ AP.SARender = (() => {
     const p = [pj([-E, -E], z), pj([E, -E], z), pj([E, E], z), pj([-E, E], z)];
     return slab(C, (q) => pj(q, z), E, th, C.T) + `<path d="M${p.map((q) => q.map(n1).join(' ')).join('L')}Z" fill="${fill}" stroke="${C.T.ink}" stroke-width=".7"/>`;
   }
+
+  /* 현황 덩어리(등각): 실제 지형 + 녹지·물·도로 + 건물 매스 + (켜면) 동지 그늘·계획 매스 */
+  function baseBlock(C, ctx, E, g, ex, pjB, k, o, opt = {}) {
+    const T = C.T;
+    let bottom = '';
+    const z0 = g ? g.lo : 0;
+    if (g) bottom += terrainBlock(C, g, pjB, ex, z0, { base: opt.faceBase, cell: hillCol(C, g.step, ex), face: '#efece6' });
+    else bottom += plateSvg(C, pjB, E, 0, '#f7f6f2', 10);
+    const zAt = (q) => (g ? (g.at(Math.max(-E, Math.min(E, q[0])), Math.max(-E, Math.min(E, q[1]))) - z0) * ex : 0);
+    const drape = (pts) => densify(pts, Math.max(4, E / 40));
+    const pjD = (q) => pjB(q, zAt(q));
+    const osm = ctx.osm;
+    if (osm) {
+      for (const gr of osm.green) if (G.near(gr.ring, E)) { const r = G.clipPoly(gr.ring, E); if (r) bottom += `<path d="${dPath(drape(r.concat([r[0]])), pjD, true)}" fill="${tint(T.cat.land, 0.55)}" fill-opacity=".85"/>`; }
+      for (const w of osm.waterA) if (G.near(w.ring, E)) { const r = G.clipPoly(w.ring, E); if (r) bottom += `<path d="${dPath(drape(r.concat([r[0]])), pjD, true)}" fill="${tint(T.cat.hydro, 0.45)}"/>`; }
+      for (const w of osm.waterL) if (!w.tunnel) for (const q of G.clipLine(w.pts, E)) bottom += `<path d="${dPath(drape(q), pjD)}" fill="none" stroke="${tint(T.cat.hydro, 0.3)}" stroke-width="${n1(Math.max(0.8, w.w * k))}"/>`;
+      for (const r of osm.roads) if (!r.tunnel && r.r <= 8) for (const q of G.clipLine(r.pts, E)) bottom += `<path d="${dPath(drape(q), pjD)}" fill="none" stroke="#ffffff" stroke-width="${n1(Math.max(0.7, r.w * k * 0.9))}" stroke-linecap="round"/>`;
+    }
+    // 동지 그늘(켜면): 지형 위에 시간대별 색
+    const sh = o.ovf && o.ovf.shade && o.shadeObj;
+    if (sh) {
+      const col = { 1: '#cdd6e4', 2: '#9fb1cd', 3: '#6c86b0', 4: '#3a5585' };
+      for (const c of [1, 2, 3, 4]) { let d = ''; for (const [x, y, w, h] of sh.runs[c]) { if (Math.abs(x) > E || Math.abs(y) > E) continue; d += dPath([[x, y], [x + w, y], [x + w, y + h], [x, y + h]], (q) => pjB(q, zAt(q) + 0.2), true); } if (d) bottom += `<path d="${d}" fill="${col[c]}" fill-opacity=".78"/>`; }
+    }
+    if (ctx.site) bottom += `<path d="${dPath(ctx.site.ring, (q) => pjB(q, zAt(q) + 0.3), true)}" fill="${o.ovf && o.ovf.mass ? tint(T.site, 0.75) : T.site}" stroke="${T.siteInk}" stroke-width=".8"/>`;
+    // 건물 매스(층수×3.3m, 높이 미상은 낮은 윤곽만) + 계획 매스(켜면)를 함께 앞뒤 순서로
+    const mOn = o.ovf && o.ovf.mass && o.massObj && ctx.site;
+    const items = ctx.blds.filter((b) => Math.abs(b.c[0]) < E - 2 && Math.abs(b.c[1]) < E - 2 && !(mOn && G.inside(b.c, ctx.site.ring))).map((b) => ({ ring: b.ring, c: b.c, zb: zAt(b.c), h: (b.h || 0) * (o.isoH || 1), kind: 'b' }));
+    const m = o.ovf && o.ovf.mass && o.massObj;
+    if (m && m.floors.length) {
+      let zb = Infinity; for (const q of m.fp) zb = Math.min(zb, zAt(q)); if (!isFinite(zb)) zb = 0;
+      for (const f of m.floors) for (const [a, b, c, d] of f.boxes) items.push({ ring: [[a, c], [b, c], [b, d], [a, d]], c: [(a + b) / 2, (c + d) / 2], zb: zb + f.z0, h: f.top - f.z0, kind: 'm' });
+    }
+    items.sort((p, q) => (q.c[0] + q.c[1]) - (p.c[0] + p.c[1]) || p.zb - q.zb);
+    const mc = { top: '#fdf3f1', a: tint(T.site, 0.62), b: tint(T.site, 0.45), line: shade(T.site, 0.25) };
+    for (const b of items) {
+      const r0 = G.clipPoly(b.ring, E); if (!r0) continue;
+      const r = G.area(r0) < 0 ? r0.slice().reverse() : r0;
+      if (!b.h) { bottom += `<path d="${dPath(r, (q) => pjB(q, b.zb), true)}" fill="none" stroke="#bdb8af" stroke-width=".4"/>`; continue; }
+      const isM = b.kind === 'm', ln = isM ? mc.line : '#8e897f';
+      let walls = '';
+      for (let i = 0; i < r.length; i++) {
+        const a = r[i], c2 = r[(i + 1) % r.length];
+        const nx = c2[1] - a[1], ny = -(c2[0] - a[0]);
+        if (nx + ny > 0) continue;
+        const p = [pjB(a, b.zb), pjB(c2, b.zb), pjB(c2, b.zb + b.h), pjB(a, b.zb + b.h)];
+        walls += `<path d="M${p.map((q) => q.map(n1).join(' ')).join('L')}Z" fill="${isM ? (nx < ny ? mc.a : mc.b) : nx < ny ? '#e9e6e0' : '#d9d5ce'}" stroke="${ln}" stroke-width="${isM ? 0.45 : 0.3}"/>`;
+      }
+      bottom += walls + `<path d="${dPath(r, (q) => pjB(q, b.zb + b.h), true)}" fill="${isM ? mc.top : '#fbfaf7'}" stroke="${ln}" stroke-width="${isM ? 0.5 : 0.35}"/>`;
+    }
+    return { svg: bottom, zAt, pjD };
+  }
   const gridIso = (ctx, E) => ctx.grid(E, Math.max(10, Math.round(E / 34)));
 
   /* ── 5) 지형 분석(Type C) ── */
@@ -700,6 +740,7 @@ AP.SARender = (() => {
     for (const c of cts) { const major = Math.abs(c.z / idx - Math.round(c.z / idx)) < 1e-6; cl += `<path d="${dPath(densify(c.pts, g.step), (q) => pjM(q, zf(q) + 0.3), c.closed)}" fill="none" stroke="${major ? T.ink : '#8d9094'}" stroke-width="${major ? 0.8 : 0.4}"/>`; }
     s += cl;
     if (ctx.site) s += `<path d="${dPath(ctx.site.ring, (q) => pjM(q, zf(q) + 0.6), true)}" fill="${T.site}" stroke="${T.siteInk}" stroke-width=".8"/>`;
+    if (o.ovf && o.ovf.mass && o.massObj && o.massObj.floors.length) { let zb = Infinity; for (const q of o.massObj.fp) zb = Math.min(zb, zf(q)); s += massIso(C, o.massObj, (q, z) => pjM(q, z), (isFinite(zb) ? zb : 0) + 0.6); }
     // 단면 위치 A-A'(남북), B-B'(동서)
     const secA = [[0, -E], [0, E]], secB = [[-E, 0], [E, 0]];
     for (const [sec, nm] of [[secA, 'A'], [secB, 'B']]) {
@@ -857,9 +898,80 @@ AP.SARender = (() => {
     const isoSvg = iso(ctx, isoList, { ...o, reg: C.texts });
     s += nest(isoSvg, 540, 60, 860, H - 120);
     // 오른쪽: 원형 2×3
-    const gl = (o.gridIds || ['location', 'roads', 'sun', 'figure', 'walking', 'use']).map((id) => ({ an: A.byId(id), res: A.run(ctx, id, o) }));
+    const gl = (o.gridIds || ['location', 'roads', 'sun', 'figure', 'walking', 'use']).map((id) => ({ an: A.byId(id), res: RUN(ctx, id, o) }));
     const gridSvg = grid(ctx, gl, { ...o, cols: 2, reg: C.texts, title: ' ' });
     s += nest(gridSvg, 1410, 60, 910, H - 120);
+    return wrapSvg(C, W, H, s, T.paper);
+  }
+
+  /* 매스·그늘·허용 높이 겹치기(평면·원형): 분석 결과를 복사해 대지 위에 얹는다 */
+  function withOv(ctx, res, o) {
+    const ov = o.ov;
+    if (!ov || !ov.layers.length || !res || res.status === 'none') return res;
+    const layers = res.layers.slice();
+    if (ctx.site && !layers.some((l) => l.id === 'site')) layers.push({ id: 'site', ko: '대지', feats: [{ t: 'area', ring: ctx.site.ring, role: 'site' }] });
+    return { ...res, layers: layers.concat(ov.layers), legend: (res.legend || []).concat(ov.legend), facts: ov.facts.concat(res.facts || []), notes: (res.notes || []).concat(ov.notes) };
+  }
+  const RUN = (ctx, id, o) => withOv(ctx, AN().run(ctx, id, o), o);
+
+  /* 계획 매스 상자(등각): 앞뒤 순서로 벽 두 면 + 지붕 */
+  function massIso(C, m, pj, zb) {
+    const T = C.T, mc = { top: '#fdf3f1', a: tint(T.site, 0.62), b: tint(T.site, 0.45), line: shade(T.site, 0.25) };
+    const items = [];
+    for (const f of m.floors) for (const [a, b, c, d] of f.boxes) items.push({ r: [[a, c], [b, c], [b, d], [a, d]], s: a + b + c + d, z: zb + f.z0, h: f.top - f.z0 });
+    items.sort((p, q) => q.s - p.s || p.z - q.z);
+    let out = '';
+    for (const it of items) {
+      const r = it.r;
+      for (let i = 0; i < 4; i++) {
+        const a = r[i], c2 = r[(i + 1) % 4], nx = c2[1] - a[1], ny = -(c2[0] - a[0]);
+        if (nx + ny > 0) continue;
+        const p = [pj(a, it.z), pj(c2, it.z), pj(c2, it.z + it.h), pj(a, it.z + it.h)];
+        out += `<path d="M${p.map((q) => q.map(n1).join(' ')).join('L')}Z" fill="${nx < ny ? mc.a : mc.b}" stroke="${mc.line}" stroke-width=".45"/>`;
+      }
+      out += `<path d="${dPath(r, (q) => pj(q, it.z + it.h), true)}" fill="${mc.top}" stroke="${mc.line}" stroke-width=".5"/>`;
+    }
+    return out;
+  }
+
+  /* ── 6) 매스 스터디 근접(등각 + 그늘 평면 + 수치) ── */
+  function massView(ctx, o) {
+    const T = theme(o.theme), C = Ctx({ T, text: o.text, reg: o.reg });
+    const m = o.massObj, W = 1240;
+    let s = C.text('ms.title', o.title || 'MASS STUDY · WINTER SHADOW', 60, 60, { fs: 20, fw: 700, ls: '0.12em' });
+    s += C.text('ms.sub', `${ctx.siteMeta.address || ''}${ctx.site ? ` · 대지 ${Math.round(ctx.site.area).toLocaleString()}㎡` : ''}`, 60, 82, { fs: 10.5, fill: T.mute });
+    if (!ctx.site || !m || !m.floors.length) {
+      s += missingStamp(C, { status: 'none', missing: [ctx.site ? '용도지역·대지면적(01 대지)' : '대지 경계'] }, W / 2, 260, 380);
+      return wrapSvg(C, W, 420, s, T.paper);
+    }
+    const E = Math.max(60, Math.min(260, Math.sqrt(ctx.site.area) * 3 + m.height * 0.8));
+    const g = gridIso(ctx, E), relief = g ? g.hi - g.lo : 0, ex = 1;
+    const isoW = 740, k = isoW / (4 * E * C30), ox = 60 + isoW / 2, oy = 130 + 2 * E * S30 * k + m.height * k + relief * k + 10;
+    const pjB = isoP(ox, oy, k, k);
+    const ovf = { mass: true, shade: !!(o.ovf && o.ovf.shade) };
+    const { svg } = baseBlock(C, ctx, E, g, ex, pjB, k, { ...o, ovf }, { faceBase: -12 / k });
+    s += svg;
+    // 높이 치수
+    const top = m.height, q0 = m.fp.reduce((a, q) => (q[0] - q[1] > a[0] - a[1] ? q : a), m.fp[0]);
+    const zb0 = g ? (g.at(q0[0], q0[1]) - g.lo) : 0;
+    const [ax, ay] = pjB(q0, zb0), [bx, by] = pjB(q0, zb0 + top);
+    s += `<path d="M${n1(ax + 14)} ${n1(ay)}V${n1(by)}M${n1(ax + 10)} ${n1(ay)}h8M${n1(bx + 10)} ${n1(by)}h8" stroke="${T.ink}" stroke-width=".6"/>`;
+    s += C.text('ms.h', `${top.toFixed(1)}m`, ax + 20, (ay + by) / 2 + 3, { fs: 9.5, fw: 600 });
+    const yIso = oy + 30;
+    // 오른쪽: 그늘 평면 + 수치
+    const px = 860, size = 320;
+    const res = { id: 'mass', status: 'ok', base: 'ctx', layers: [], legend: [], facts: [], notes: [] };
+    const ovRes = withOv(ctx, res, o);
+    const mv = mapView(C, ctx, { id: 'mass' }, ovRes, { ...o, E: Math.min(E * 1.3, (o.shadeObj ? o.shadeObj.R : E)) }, px, 110, size, 'square');
+    s += mv.svg + northArrow(C, px + 10, 110 + size + 22, 11) + scaleBar(C, px + 30, 110 + size + 14, mv.k, 120);
+    let y = 110 + size + 52;
+    const lg = legend(C, { id: 'mass' }, ovRes, px, y, size, 2, 8);
+    s += lg.svg; y += lg.h + 12;
+    s += `<path d="M${px} ${y}H${px + size}" stroke="${T.ink}" stroke-width=".6"/>`; y += 18;
+    for (const [i, [a, b]] of ovRes.facts.entries()) { s += C.text(`ms.fk${i}`, a, px, y, { fs: 8.8, fill: T.mute }) + C.text(`ms.fv${i}`, b, px + 104, y, { fs: 9, fw: 600 }); y += 16; }
+    y += 6;
+    for (const [i, nt] of ovRes.notes.entries()) for (const [j, ln] of wrap(nt, 50).entries()) { s += C.text(`ms.nt${i}.${j}`, (j ? '  ' : '· ') + ln, px, y, { fs: 7.8, fill: T.mute }); y += 11; }
+    const H = Math.max(yIso, y + 20);
     return wrapSvg(C, W, H, s, T.paper);
   }
 
@@ -870,13 +982,14 @@ AP.SARender = (() => {
     const oo = { ...o, reg };
     let svg = '';
     if (!ctx) return { svg: '', texts: reg };
-    if (view.type === 'grid') svg = grid(ctx, view.ids.map((id) => ({ an: A.byId(id), res: A.run(ctx, id, o) })), { ...oo, cols: view.cols || 3 });
+    if (view.type === 'grid') svg = grid(ctx, view.ids.map((id) => ({ an: A.byId(id), res: RUN(ctx, id, o) })), { ...oo, cols: view.cols || 3 });
+    else if (view.type === 'mass') svg = massView(ctx, oo);
     else if (view.type === 'iso') svg = iso(ctx, view.ids.map((id) => ({ an: A.byId(id), res: A.run(ctx, id, o) })), oo);
     else if (view.type === 'terrain') svg = terrainDiagram(ctx, oo);
-    else if (view.type === 'compare') svg = compare(ctx, view.ids.map((id) => ({ an: A.byId(id), res: A.run(ctx, id, o) })), oo);
+    else if (view.type === 'compare') svg = compare(ctx, view.ids.map((id) => ({ an: A.byId(id), res: RUN(ctx, id, o) })), oo);
     else if (view.type === 'panel') svg = panel(ctx, oo);
     else {
-      const an = A.byId(view.ids[0]), res = A.run(ctx, an.id, o);
+      const an = A.byId(view.ids[0]), res = RUN(ctx, an.id, o);
       svg = view.type === 'circle' ? circleCard(ctx, an, res, oo) : plan(ctx, an, res, oo);
     }
     return { svg, texts: reg };
