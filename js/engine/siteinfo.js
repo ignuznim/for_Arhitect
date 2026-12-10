@@ -52,6 +52,7 @@ AP.SiteInfo = (() => {
     plan: [['토지이음(토지이용계획·고시)', 'https://www.eum.go.kr'], ['서울 도시계획포털', 'https://urban.seoul.go.kr'], ['정비사업 정보몽땅(서울)', 'https://cleanup.seoul.go.kr']],
   };
   const DG = [
+    { id: 'layers', name: '레이어 매핑' },
     { id: 'access', name: '교통 접근성' },
     { id: 'roads', name: '도로 위계 · 동선' },
     { id: 'land', name: '토지이용 · 개발계획' },
@@ -65,8 +66,9 @@ AP.SiteInfo = (() => {
     const s = p.si;
     s.traffic = s.traffic || []; s.pop = s.pop || []; s.devs = s.devs || [];
     s.swot = s.swot || { S: '', W: '', O: '', T: '' };
-    s.dg = s.dg || 'access';
+    s.dg = s.dg || 'layers';
     s.labels = s.labels !== false;
+    s.layerOn = Object.assign({ hydro: true, green: true, move: true, plan: true, arch: true }, s.layerOn || {});
     return s;
   }
   const siteLL = (p) => (p.site.lon && p.site.lat ? [+p.site.lon, +p.site.lat] : null);
@@ -243,7 +245,7 @@ out tags geom;`;
     let raw = null;
     try { raw = await AP.M3.load(p.id); } catch (e) { /* 없음 */ }
     const P = projector(ll);
-    const res = { site: null, buildings: [], slope: null };
+    const res = { site: null, buildings: [], slope: null, dem: null };
     const B = AP.SiteGeo.boundary(p);
     if (B.ring) { res.site = B.ring.map(([lo, la]) => P(lo, la)); res.src = B.src; }
     if (raw && raw.vw) {
@@ -256,6 +258,10 @@ out tags geom;`;
       }
     }
     if (raw && raw.dem && raw.dem.pts) {
+      // 레이어 다이어그램용 표고점(대지 중심 700m 안)
+      const dp = raw.dem.pts, dem = [];
+      for (let i = 0; i < dp.length; i += 3) { const [x, y] = P(dp[i], dp[i + 1]); if (Math.abs(x) < 700 && Math.abs(y) < 700) dem.push([Math.round(x * 10) / 10, Math.round(y * 10) / 10, Math.round(dp[i + 2] * 100) / 100]); }
+      res.dem = dem;
       // 대지 주변 80m 표고점으로 평면 맞추기 → 경사도·경사 방향
       const pts = raw.dem.pts, A = [];
       for (let i = 0; i < pts.length; i += 3) { const [x, y] = P(pts[i], pts[i + 1]); if (Math.hypot(x, y) < 80) A.push([x, y, pts[i + 2]]); }
@@ -561,6 +567,7 @@ out tags geom;`;
   }
 
   function diagram(p, id, A, labels = true) {
+    if (id === 'layers') return AP.SiteLayers.svg(p, A, S.data, { labels });
     if (id === 'sun') return dgSun(p, A);
     if (id === 'wind') return dgWind(p, A);
     if (!S.data || !S.data.osm) return '';
@@ -621,7 +628,10 @@ out tags geom;`;
       <div class="row gap wrap"><h3 class="grow">대지 분석 다이어그램</h3>
         <div class="seg">${DG.map((g) => `<button class="${dgId === g.id ? 'on' : ''}" data-si="dg" data-id="${g.id}">${g.name}</button>`).join('')}</div>
       </div>
-      <div class="si-fig">${svg || '<p class="muted">먼저 [주변 정보 불러오기]를 누르세요.</p>'}</div>
+      ${dgId === 'layers' ? `<div class="row gap wrap small si-layer-opts"><span class="muted">층</span>${AP.SiteLayers.LAYERS.map((L) => `<label class="chk"><input type="checkbox" data-sif="layerOn.${L.id}" ${si.layerOn[L.id] ? 'checked' : ''}> ${esc(L.ko)}</label>`).join('')}
+        <label class="chk">범위 <select data-sif="layerR">${[[200, '400m'], [320, '640m'], [420, '840m']].map(([v, t]) => `<option value="${v}" ${+(si.layerR || 320) === v ? 'selected' : ''}>${t} 사방</option>`).join('')}</select></label>
+        ${D.d3 && D.d3.dem ? '' : '<span class="muted">지형: 3D 탭에서 지형을 불러온 뒤 [다시 불러오기]를 누르면 바닥판에 지형이 생깁니다.</span>'}</div>` : ''}
+      <div class="si-fig ${dgId === 'layers' ? 'tall' : ''}">${svg || '<p class="muted">먼저 [주변 정보 불러오기]를 누르세요.</p>'}</div>
       <div class="row gap wrap">
         <label class="chk"><input type="checkbox" data-sif="labels" ${si.labels ? 'checked' : ''}> 이름 표시</label>
         <span class="grow"></span>
@@ -788,7 +798,7 @@ out tags geom;`;
       let o = si; for (let i = 0; i < ks.length - 1; i++) o = o[ks[i]];
       o[ks[ks.length - 1]] = t.type === 'checkbox' ? t.checked : t.value;
       S.ctx.save(p);
-      if (t.type === 'checkbox') draw();
+      if (t.type === 'checkbox' || t.tagName === 'SELECT') draw();
       return;
     }
     if (t.dataset.sil) {
