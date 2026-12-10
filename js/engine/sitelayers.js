@@ -289,8 +289,24 @@ AP.SiteLayers = (() => {
 
     // 위 판: 아래부터 그려야 위 판이 덮음 → act 역순
     const planes = act.map((L, i) => ({ L, cy: planeY(i) }));
+    // 판 두께(앞쪽 두 면) + 판마다 옅은 바탕 지도(물·주요 도로)
+    const SLAB = 7;
+    const slab = (cy) => {
+      const f = (a, b) => { const A1 = pr(a[0], a[1], cy), B1 = pr(b[0], b[1], cy); return `<path d="M${A1}L${B1}L${B1[0]} ${B1[1] + SLAB}L${A1[0]} ${A1[1] + SLAB}Z" fill="#e6e7e5" stroke="#9aa0a6" stroke-width=".6"/>`; };
+      return f([-R, R], [-R, -R]) + f([-R, -R], [R, -R]);
+    };
+    const baseMap = (cy) => {
+      let s = '';
+      for (const w of osm.water) {
+        if (w.area) { const c = clipPoly(w.pts, R); if (c) s += ring(c, cy, 'fill="#cfe2f0" stroke="none"'); }
+        else s += line(w.pts, cy, 'stroke="#cfe2f0" stroke-width="2.2"');
+      }
+      const RD = AP.SiteInfo.ROAD;
+      for (const r of osm.roads) if (RD[r.hw].rank <= 7) s += line(r.pts, cy, `stroke="#e3e4e2" stroke-width="${RD[r.hw].rank <= 4 ? 2.2 : 1}" stroke-linecap="round"`);
+      return s;
+    };
     for (const { L, cy } of planes.slice().reverse()) {
-      out += `<g data-layer="${L.id}">${ring(corners, cy, 'fill="#ffffff" fill-opacity=".82" stroke="#9aa0a6" stroke-width=".8"')}${draw[L.id](cy)}</g>`;
+      out += `<g data-layer="${L.id}">${slab(cy)}${ring(corners, cy, 'fill="#fbfbf9" fill-opacity=".94" stroke="#9aa0a6" stroke-width=".8"')}${baseMap(cy)}${draw[L.id](cy)}</g>`;
     }
     // 대지 기둥(층을 꿰는 붉은 점선)
     if (site) {

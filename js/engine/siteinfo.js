@@ -53,6 +53,8 @@ AP.SiteInfo = (() => {
   };
   const DG = [
     { id: 'layers', name: '레이어 매핑' },
+    { id: 'terrain', name: '지형 매핑' },
+    { id: 'circles', name: '원형 분석 6종' },
     { id: 'access', name: '교통 접근성' },
     { id: 'roads', name: '도로 위계 · 동선' },
     { id: 'land', name: '토지이용 · 개발계획' },
@@ -568,6 +570,8 @@ out tags geom;`;
 
   function diagram(p, id, A, labels = true) {
     if (id === 'layers') return AP.SiteLayers.svg(p, A, S.data, { labels });
+    if (id === 'terrain') return AP.SiteTerrain.svg(p, A, S.data, { labels });
+    if (id === 'circles') return AP.SiteCircles.svg(p, A, S.data, { labels });
     if (id === 'sun') return dgSun(p, A);
     if (id === 'wind') return dgWind(p, A);
     if (!S.data || !S.data.osm) return '';
@@ -631,7 +635,12 @@ out tags geom;`;
       ${dgId === 'layers' ? `<div class="row gap wrap small si-layer-opts"><span class="muted">층</span>${AP.SiteLayers.LAYERS.map((L) => `<label class="chk"><input type="checkbox" data-sif="layerOn.${L.id}" ${si.layerOn[L.id] ? 'checked' : ''}> ${esc(L.ko)}</label>`).join('')}
         <label class="chk">범위 <select data-sif="layerR">${[[200, '400m'], [320, '640m'], [420, '840m']].map(([v, t]) => `<option value="${v}" ${+(si.layerR || 320) === v ? 'selected' : ''}>${t} 사방</option>`).join('')}</select></label>
         ${D.d3 && D.d3.dem ? '' : '<span class="muted">지형: 3D 탭에서 지형을 불러온 뒤 [다시 불러오기]를 누르면 바닥판에 지형이 생깁니다.</span>'}</div>` : ''}
-      <div class="si-fig ${dgId === 'layers' ? 'tall' : ''}">${svg || '<p class="muted">먼저 [주변 정보 불러오기]를 누르세요.</p>'}</div>
+      ${dgId === 'terrain' ? `<div class="row gap wrap small si-layer-opts"><label class="chk">범위 <select data-sif="terR">${[[150, '300m'], [220, '440m'], [320, '640m']].map(([v, t]) => `<option value="${v}" ${+(si.terR || 220) === v ? 'selected' : ''}>${t} 사방</option>`).join('')}</select></label>
+        <span class="muted">지층은 개념 단면이며, 조망은 눈높이 12m · 주변 건물 높이를 반영합니다.</span>
+        ${D.d3 && D.d3.dem ? '' : '<span class="muted">3D 탭에서 지형을 불러온 뒤 [다시 불러오기]를 눌러야 그려집니다.</span>'}</div>` : ''}
+      ${dgId === 'circles' ? `<div class="row gap wrap small si-layer-opts"><label class="chk">원 반경 <select data-sif="circR">${[[300, '300m'], [450, '450m'], [600, '600m']].map(([v, t]) => `<option value="${v}" ${+(si.circR || 450) === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+        ${D.d3 && D.d3.buildings && D.d3.buildings.length ? '' : '<span class="muted">건물·용도 원은 3D 탭에서 주변 건물을 불러온 뒤 [다시 불러오기]를 누르면 채워집니다.</span>'}</div>` : ''}
+      <div class="si-fig ${/^(layers|terrain|circles)$/.test(dgId) ? 'tall' : ''}">${svg || '<p class="muted">먼저 [주변 정보 불러오기]를 누르세요.</p>'}</div>
       <div class="row gap wrap">
         <label class="chk"><input type="checkbox" data-sif="labels" ${si.labels ? 'checked' : ''}> 이름 표시</label>
         <span class="grow"></span>
