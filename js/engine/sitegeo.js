@@ -285,7 +285,7 @@ AP.SiteGeo = (() => {
           </tbody></table>
           <h4>계획 대지경계 (배치도 · 평면도 DXF)</h4>
           <p class="small muted">분할·제척으로 대지가 지적과 달라지면 계획 대지경계를 넣으세요. 넣기 전까지는 지적 필지대로, 넣은 뒤에는 이 경계로 3D 매스·일영·대지 분석·주차 계획을 합니다.</p>
-          <label class="btn">DXF 불러오기<input type="file" accept=".dxf" data-sg-file hidden></label>
+          <label class="btn">DXF·DWG 불러오기<input type="file" accept=".dxf,.dwg" data-sg-file hidden></label>
           ${pb && pb.raw ? `<div class="sg-plan">
             <div class="row gap wrap"><b>${esc(pb.name)}</b>
               <label class="chk"><input type="checkbox" data-sg-b="on" ${pb.on !== false ? 'checked' : ''}> 계획 기준으로 사용</label>
@@ -351,7 +351,8 @@ AP.SiteGeo = (() => {
     if (t.matches('[data-sg-file]') && t.files[0]) {
       const p = cur(), f = t.files[0];
       try {
-        const d = readDXF(AP.DXF.decode(await f.arrayBuffer()), f.name);
+        if (/\.dwg$/i.test(f.name)) ctx.toast('DWG를 DXF로 변환하는 중…');
+        const d = readDXF(await AP.DXF.readFile(f.name, await f.arrayBuffer()), f.name);
         p.site.planB = { name: f.name, cands: d.cands, on: true };
         place(p, 0);
         commit(p, p.site.planB.mode === 'tm' ? '도면 좌표(TM)로 계획 대지경계를 놓았습니다.' : `지적 경계에 맞춰 놓았습니다${p.site.planB.fit != null ? `(겹침 ${p.site.planB.fit}%)` : ''}. 회전·이동으로 고칠 수 있습니다.`);

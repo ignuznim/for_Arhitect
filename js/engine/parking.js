@@ -285,7 +285,7 @@ AP.Parking = (() => {
   }
 
   /* ── 화면 ─────────────────────────────────────── */
-  const SRC = [['rect', '사각형'], ['site', '대지 경계(지상)'], ['dxf', 'DXF 평면'], ['img', '평면 이미지']];
+  const SRC = [['rect', '사각형'], ['site', '대지 경계(지상)'], ['dxf', 'CAD 평면(DXF·DWG)'], ['img', '평면 이미지']];
   function compute(p) {
     const k = settings(p), G = geometry(p);
     if (!G || G.err || G.need) return { G, r: null };
@@ -313,7 +313,7 @@ AP.Parking = (() => {
       figure = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 ${-im.h} ${im.w} ${im.h}" class="pk-svg" data-imgpx="1"><image href="${im.url}" x="0" y="${-im.h}" width="${im.w}" height="${im.h}"/>${S.cal.map((q) => `<circle cx="${q[0]}" cy="${-q[1]}" r="${im.w / 150}" fill="#c0392b"/>`).join('')}</svg>`;
     } else if (G && G.B) figure = svgOf(p, G, r, { draft, labels: k.labels !== false });
     else if (G && G.need === 'boundary') figure = svgOf(p, { B: [[0, 0], [S.store.img.w * k.img.scale, 0], [S.store.img.w * k.img.scale, S.store.img.h * k.img.scale], [0, S.store.img.h * k.img.scale]], holes: [], img: true, E: null }, null, { draft, dimImg: true });
-    const msg = G && G.err ? G.err : !G ? (k.src === 'dxf' ? 'DXF 평면을 넣어 주세요(끌어다 놓기 가능).' : k.src === 'img' ? '평면 이미지(PNG·JPG)를 넣어 주세요.' : k.src === 'site' ? '대지 경계를 불러오지 못했습니다. 3D 탭에서 브이월드 지적을 불러오거나 01 대지에 대지면적을 입력하세요.' : '')
+    const msg = G && G.err ? G.err : !G ? (k.src === 'dxf' ? 'DXF·DWG 평면을 넣어 주세요(끌어다 놓기 가능).' : k.src === 'img' ? '평면 이미지(PNG·JPG)를 넣어 주세요.' : k.src === 'site' ? '대지 경계를 불러오지 못했습니다. 3D 탭에서 브이월드 지적을 불러오거나 01 대지에 대지면적을 입력하세요.' : '')
       : G.need === 'scale' ? '① 축척 맞추기: [축척 두 점]을 누르고 평면에서 길이를 아는 두 점(예: 기둥 중심 간 8.4m)을 클릭하세요.'
         : G.need === 'boundary' ? '② [주차 영역 그리기]로 주차장 외곽을 차례로 클릭하고, 첫 점을 다시 누르거나 [닫기]로 마칩니다.' : '';
     const opt = (arr, v) => arr.map(([a, n]) => `<option value="${a}" ${String(v) === String(a) ? 'selected' : ''}>${n}</option>`).join('');
@@ -325,7 +325,7 @@ AP.Parking = (() => {
           <div class="seg seg-wrap">${SRC.map(([id, n]) => `<button class="${k.src === id ? 'on' : ''}" data-pk="src" data-id="${id}">${n}</button>`).join('')}</div>
           ${k.src === 'rect' ? `<div class="grid2"><label class="fld"><span>가로</span><input type="number" step="any" data-pkf="rect.w" value="${esc(k.rect.w)}"><em>m</em></label><label class="fld"><span>세로</span><input type="number" step="any" data-pkf="rect.d" value="${esc(k.rect.d)}"><em>m</em></label></div>
             <p class="small muted">지하 주차층 바닥(코어·램프 제외 전)을 사각형으로 가정합니다. 코어·기둥은 [장애물 추가]로 넣으세요.</p>` : ''}
-          ${k.src === 'dxf' ? `<label class="btn block">DXF 평면 불러오기<input type="file" accept=".dxf" data-pk-file="dxf" hidden></label>
+          ${k.src === 'dxf' ? `<label class="btn block">DXF·DWG 평면 불러오기<input type="file" accept=".dxf,.dwg" data-pk-file="dxf" hidden></label>
             ${S.store && S.store.dxf ? `<p class="small">${esc(S.store.dxf.name)} · 레이어 ${G && G.layers ? G.layers.length : 0}개${G && G.area ? ` · 외곽 ${fmt(G.area, 0)}㎡` : ''}</p>
             <label class="fld"><span>외곽선 레이어</span><select data-pkf="bLayer"><option value="">자동(가장 큰 닫힌 선)</option>${(G && G.layers || []).map((l) => `<option ${k.bLayer === l ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
             <label class="fld"><span>도면 단위</span><select data-pkf="unit">${opt([['auto', '자동'], ['mm', 'mm'], ['cm', 'cm'], ['m', 'm']], k.unit)}</select></label>` : ''}
@@ -363,7 +363,7 @@ AP.Parking = (() => {
           ${r ? `<p class="small">구획: 일반 ${r.count.std} · 확장형 ${r.count.ext}${per ? ` (${fmt(r.count.ext / per * 100, 0)}%)` : ''} · 장애인 ${r.count.dis} · 전기차 ${r.count.ev} · 방향 ${fmt(((r.th * 180 / Math.PI) % 180 + 180) % 180, 0)}°
             ${k.src !== 'site' && +o.floors !== 0 && fl > 0 ? ` · 램프(직선 17%) 약 ${fmt((+o.fh || 3.6) / 0.17, 1)}m 필요` : ''}</p>` : ''}
           ${msg ? `<p class="warn-line">${esc(msg)}</p>` : ''}
-          <div class="pk-fig ${tool ? 'picking' : ''}">${figure || '<div class="pk-drop">평면을 여기로 끌어다 놓을 수 있습니다 (DXF · PNG · JPG)</div>'}</div>
+          <div class="pk-fig ${tool ? 'picking' : ''}">${figure || '<div class="pk-drop">평면을 여기로 끌어다 놓을 수 있습니다 (DXF · DWG · PNG · JPG)</div>'}</div>
           <div class="row gap wrap">
             <label class="chk"><input type="checkbox" data-pkf="labels" ${k.labels !== false ? 'checked' : ''}> 번호 표시</label>
             <span class="grow"></span>
@@ -389,10 +389,11 @@ AP.Parking = (() => {
   async function openFile(f) {
     const p = p_(), k = settings(p);
     S.store = S.store || {};
-    if (/\.dxf$/i.test(f.name)) {
+    if (/\.(dxf|dwg)$/i.test(f.name)) {
       const buf = await f.arrayBuffer();
       try {
-        const dx = AP.DXF.parse(AP.DXF.decode(buf));
+        if (/\.dwg$/i.test(f.name)) S.ctx.toast('DWG를 DXF로 변환하는 중…');
+        const dx = AP.DXF.parse(await AP.DXF.readFile(f.name, buf));
         S.store.dxf = { name: f.name, ents: dx.ents.filter((e) => e.t === 'L') };
         k.src = 'dxf'; k.entry = null; k.rholes = []; k.bLayer = '';
       } catch (e) { return S.ctx.toast(e.message); }

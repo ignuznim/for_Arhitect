@@ -12,6 +12,51 @@ AP.DXF = {
     try { return new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch (e) { return new TextDecoder('euc-kr').decode(buf); }
   },
 
+  /* DWG → DXF: LibreDWG(WebAssembly, GPL-3.0)를 처음 쓸 때만 불러옴.
+   * js/lib/libredwg/ 에 libredwg-web.js·libredwg-web.wasm 을 두면 그것을 먼저 씀 */
+  DWG_SRC: ['js/lib/libredwg/', 'https://cdn.jsdelivr.net/npm/@mlightcad/libredwg-web@0.9.11/wasm/', 'https://unpkg.com/@mlightcad/libredwg-web@0.9.11/wasm/'],
+  isDWG(name, buf) {
+    const h = new Uint8Array(buf.slice ? buf.slice(0, 6) : buf).subarray(0, 6);
+    return /\.dwg$/i.test(name || '') || String.fromCharCode(...h).startsWith('AC10');
+  },
+  dwgModule() {
+    if (this._dwg) return this._dwg;
+    this._dwg = (async () => {
+      for (const b of this.DWG_SRC) {
+        const base = new URL(b, location.href).href;
+        try {
+          const m = await import(base + 'libredwg-web.js');
+          return await m.default({ locateFile: (f) => base + f, print: () => {}, printErr: () => {} });
+        } catch (e) { /* 다음 경로 */ }
+      }
+      throw new Error('DWG 변환기를 불러오지 못했습니다. 인터넷 연결을 확인하거나, CAD에서 DXF로 저장해 올려 주세요.');
+    })();
+    this._dwg.catch(() => { this._dwg = null; });
+    return this._dwg;
+  },
+  async dwgToDXF(buf) {
+    const m = await this.dwgModule();
+    const fin = 'in.dwg', fout = 'out.dxf';
+    let out = null, err = -1;
+    try {
+      m.FS.writeFile(fin, new Uint8Array(buf));
+      try { err = m.dwg_write_dxf(fin, fout); } catch (e) { err = -1; }
+      // 128 미만은 LibreDWG의 경고 수준 오류 — 결과가 있으면 씀
+      if (m.FS.analyzePath(fout, false).exists) out = m.FS.readFile(fout);
+    } finally {
+      for (const f of [fin, fout]) { try { if (m.FS.analyzePath(f, false).exists) m.FS.unlink(f); } catch (e) { /* 무시 */ } }
+    }
+    if (!out || out.length < 64 || err >= 128 || err < 0) throw new Error(`DWG를 읽지 못했습니다(오류 ${err}). 지원 버전은 R13~2018 정도이며, 안 되면 CAD에서 DXF로 저장해 올려 주세요.`);
+    let text;
+    try { text = new TextDecoder('utf-8', { fatal: true }).decode(out); } catch (e) { text = this.decode(out.buffer); }
+    return text;
+  },
+  /* 파일 → DXF 문자열 (DXF·DWG 공통) */
+  async readFile(name, buf) {
+    const text = this.isDWG(name, buf) ? await this.dwgToDXF(buf) : this.decode(buf);
+    return text.replace(/\\U\+([0-9A-Fa-f]{4})/g, (s, h) => String.fromCharCode(parseInt(h, 16)));
+  },
+
   parse(text) {
     const lines = text.split(/\r?\n/);
     const n = lines.length;

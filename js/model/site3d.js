@@ -124,8 +124,8 @@ export async function mount(root, p, ui) {
   root.addEventListener('dragleave', (e) => { if (!root.contains(e.relatedTarget)) view.classList.remove('m3-drop'); });
   root.addEventListener('drop', (e) => {
     e.preventDefault(); view.classList.remove('m3-drop');
-    const files = [...e.dataTransfer.files].filter((f) => /\.(dxf|zip)$/i.test(f.name));
-    if (files.length) openDXF(files); else { S.msg = 'DXF 또는 ZIP 파일만 넣을 수 있습니다.'; panel(); }
+    const files = [...e.dataTransfer.files].filter((f) => /\.(dxf|dwg|zip)$/i.test(f.name));
+    if (files.length) openDXF(files); else { S.msg = 'DXF·DWG·ZIP 파일만 넣을 수 있습니다.'; panel(); }
   });
   if (S.pid !== p.id) {
     S.pid = p.id; S.raw = null; S.data = null; S.stats = null; S.msg = ''; S.warn = ''; S.sel = null;
@@ -707,7 +707,8 @@ async function openDXF(files) {
     let site = raw.lonlat || null;
     if (!site) { try { site = await M3.sitePoint(p); } catch (e) { site = null; } }
     for (const f of docs) {
-      const parsed = AP.DXF.parse(AP.DXF.decode(f.data));
+      if (AP.DXF.isDWG(f.name, f.data)) { S.msg = `${f.name} DWG 변환 중…`; panel(); }
+      const parsed = AP.DXF.parse(await AP.DXF.readFile(f.name, f.data));
       if (!parsed.ents.length) throw new Error(`${f.name}: 읽을 수 있는 요소가 없습니다.`);
       let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
       for (const e of parsed.ents) for (let i = 0; i < e.p.length; i += 3) { const x = e.p[i], y = e.p[i + 1]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
@@ -1223,7 +1224,7 @@ function panel() {
         <li><a href="${VW_PAGE}" target="_blank" rel="noopener">브이월드 수치지형도 내려받기 ↗</a> — 로그인 후 위 도엽의 1:5,000 DXF 신청</li>
         <li>받은 ZIP·DXF를 모형 화면에 끌어다 놓기</li>
       </ol>
-      <label class="btn small ${S.busy ? 'disabled' : ''}">파일 선택 (DXF·ZIP)<input type="file" accept=".dxf,.zip" multiple data-m3="dxf" hidden></label>`),
+      <label class="btn small ${S.busy ? 'disabled' : ''}">파일 선택 (DXF·DWG·ZIP)<input type="file" accept=".dxf,.dwg,.zip" multiple data-m3="dxf" hidden></label>`),
     '<p class="m3-credit">표고 AWS Terrain Tiles (SRTM 등 공개 자료) · 건물·지적 브이월드</p>',
   ].join('');
 }
