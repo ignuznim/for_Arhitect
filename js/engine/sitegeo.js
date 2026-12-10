@@ -92,7 +92,12 @@ AP.SiteGeo = (() => {
   /* 계획 대지경계(5186 미터) — 도면 원래 좌표 한 점 → 5186 */
   function xform(b) {
     const s = +b.scale || 1;
-    if (b.mode === 'tm') { const crs = b.crs || '5186'; return ([x, y]) => fwd(inv([x * s + (+b.dx || 0), y * s + (+b.dy || 0)], crs)); }
+    if (b.mode === 'tm') {
+      // 도면 좌표 그대로 + (지적도에 맞춘) 보정: 도면 중심 기준 회전 rot, 이동 dx·dy(5186 m)
+      const crs = b.crs || '5186', base = ([x, y]) => fwd(inv([x * s, y * s], crs));
+      const c5 = base(b.c || F.centroid(b.raw)), a = (+b.rot || 0) * Math.PI / 180, co = Math.cos(a), si = Math.sin(a), dx = +b.dx || 0, dy = +b.dy || 0;
+      return (q) => { const v = base(q), u = v[0] - c5[0], w = v[1] - c5[1]; return [c5[0] + u * co - w * si + dx, c5[1] + u * si + w * co + dy]; };
+    }
     const [cx, cy] = b.c || F.centroid(b.raw), a = (+b.rot || 0) * Math.PI / 180, co = Math.cos(a), si = Math.sin(a);
     const an = b.anchor || [0, 0];
     return ([x, y]) => { const u = (x - cx) * s, v = (y - cy) * s; return [an[0] + u * co - v * si + (+b.dx || 0), an[1] + u * si + v * co + (+b.dy || 0)]; };
@@ -197,7 +202,7 @@ AP.SiteGeo = (() => {
       let k = 0;
       for (const q of pts) if (q[0] >= px0 && q[0] <= px1 && q[1] >= py0 && q[1] <= py1 && F.inside(q, pl)) k++;
       const I = k * cell, U = ca + Math.abs(F.area(pl)) - I;
-      return U > 0 ? I / U : 0;
+      return U > 0 ? Math.min(1, I / U) : 0;
     };
   }
   const iou = (A, B) => overlap(B, 60)(A);
@@ -209,11 +214,21 @@ AP.SiteGeo = (() => {
    * 좌표가 TM이면 그대로. 아니면 단위 추정 → 회전(방위표가 있으면 방위표, 없으면 변 방향 후보) → 이동·회전 미세 조정 */
   function place(p, ci, force) {
     const b = p.site.planB, raw = b.cands[ci || 0].r;
-    b.ci = ci || 0; b.raw = raw; b.dx = 0; b.dy = 0; b.rot = 0; b.c = F.centroid(raw); b.pairs = []; b.how = ''; b.ambig = false; b.err = null;
+    b.ci = ci || 0; b.raw = raw; b.dx = 0; b.dy = 0; b.rot = 0; b.c = F.centroid(raw); b.pairs = []; b.how = ''; b.ambig = false; b.err = null; b.dev = null; b.corr = null;
     const [x0, y0, x1, y1] = AP.Plan.bbox(raw);
     const tmM = x0 > 50000 && x1 < 1500000 && y0 > 50000 && y1 < 2500000 && x1 - x0 < 5000;
     const tmMM = x0 > 5e7 && x1 < 1.5e9 && y0 > 5e7 && y1 < 2.5e9;
-    if (force !== 'fit' && (tmM || tmMM || force === 'tm')) { b.mode = 'tm'; b.scale = tmMM ? 0.001 : 1; b.crs = AP.Proj.guess(x0 * b.scale, y0 * b.scale); b.fit = null; b.how = '도면 좌표(TM)'; return; }
+    if (force !== 'fit' && (tmM || tmMM || force === 'tm')) {
+      b.mode = 'tm'; b.scale = tmMM ? 0.001 : 1; b.crs = AP.Proj.guess(x0 * b.scale, y0 * b.scale); b.how = '도면 좌표(TM)'; b.corr = null;
+      const cad = cadastreM(p).parts[0];
+      if (cad && b.snap !== false) {
+        // 측량 좌표 도면과 연속지적도는 몇 m 어긋날 수 있음 → 모양이 맞으면 지적도에 맞춰 보정(50m·10° 안에서만)
+        const r = icp(p, { maxMove: 50, maxRot: 10 });
+        if (r && r.ok && (r.move > 0.01 || Math.abs(r.rot) > 0.01)) { b.corr = { m: Math.round(r.move * 100) / 100, deg: Math.round(r.rot * 100) / 100 }; b.how = '도면 좌표(TM) + 지적도에 맞춰 보정'; }
+      }
+      b.fit = cad ? Math.round(iou(planM(p), cad) * 1000) / 10 : null;
+      return;
+    }
     b.mode = 'fit';
     const cad = cadastreM(p).parts[0];
     const A = Math.abs(F.area(raw));
@@ -249,7 +264,9 @@ AP.SiteGeo = (() => {
       }
       // 대칭 모양(직사각형 등)은 180° 뒤집어도 비슷하게 겹침 — 방위표 없으면 알림
       b.ambig = nr == null && tried.some((x) => Math.abs(n180(x.rot - best.rot)) > 20 && x.v > best.v - 0.03);
-      b.rot = r2(n180(best.rot)); b.dx = r2(best.dx); b.dy = r2(best.dy); b.fit = Math.round(best.v * 1000) / 10;
+      b.rot = n180(best.rot); b.dx = best.dx; b.dy = best.dy;
+      icp(p, nr != null ? { maxRot: 3 } : {});
+      b.fit = Math.round(fine(planM(p)) * 1000) / 10;
       b.how = nr != null ? `방위표(${b.north.how}) + 위치 맞춤` : '경계 모양으로 자동 맞춤';
     } else {
       const span = Math.max(x1 - x0, y1 - y0);
@@ -259,6 +276,75 @@ AP.SiteGeo = (() => {
       if (nr != null) { b.rot = r2(nr); b.how = `방위표(${b.north.how})`; }
       b.fit = null;
     }
+  }
+
+  /* 경계 정밀 맞춤(ICP): 도면 경계를 촘촘히 나눈 점 → 지적 경계의 가장 가까운 점, 강체 변환 반복
+   * 같은 모양이면 cm 단위로 맞음. 일부 제척으로 다른 변은 가까운 70%만 써서 영향을 줄임 */
+  function icp(p, opt = {}) {
+    const b = p.site.planB, cad = cadastreM(p).parts[0];
+    if (!b || !b.raw || !cad) return null;
+    const segs = cad.map((q, i) => [q, cad[(i + 1) % cad.length]]);
+    const nearest = (q) => {
+      let bd = Infinity, bp = null;
+      for (const [a, c] of segs) {
+        const vx = c[0] - a[0], vy = c[1] - a[1], L = vx * vx + vy * vy;
+        let t = L ? ((q[0] - a[0]) * vx + (q[1] - a[1]) * vy) / L : 0; t = Math.max(0, Math.min(1, t));
+        const x = a[0] + vx * t, y = a[1] + vy * t, d = (q[0] - x) ** 2 + (q[1] - y) ** 2;
+        if (d < bd) { bd = d; bp = [x, y]; }
+      }
+      return [bp, Math.sqrt(bd)];
+    };
+    const dens = (r) => {
+      let L = 0; r.forEach((q, i) => { L += F.dist(q, r[(i + 1) % r.length]); });
+      const st = L / 400, out = [];
+      r.forEach((q, i) => { const n = r[(i + 1) % r.length], k = Math.max(1, Math.ceil(F.dist(q, n) / st)); for (let j = 0; j < k; j++) out.push([q[0] + (n[0] - q[0]) * j / k, q[1] + (n[1] - q[1]) * j / k]); });
+      return out;
+    };
+    const keep = opt.keep || 0.7;
+    const score = () => { const d = dens(planM(p)).map((q) => nearest(q)[1]).sort((x, y) => x - y); const k = Math.max(3, Math.floor(d.length * keep)); return d.slice(0, k).reduce((a, x) => a + x, 0) / k; };
+    const tmC = () => { const s0 = +b.scale || 1, cr = b.crs || '5186', c = b.c || F.centroid(b.raw); return fwd(inv([c[0] * s0, c[1] * s0], cr)); };
+    const save = { rot: b.rot, dx: b.dx, dy: b.dy, anchor: b.anchor };
+    const o = b.mode === 'tm' ? tmC() : b.anchor || [0, 0];
+    const ov = overlap(cad, 120), c0 = F.centroid(planM(p)), before = score(), iou0 = ov(planM(p));
+    for (let it = 0; it < 200; it++) {
+      const P = dens(planM(p)), M = P.map((q) => nearest(q));
+      const idx = M.map((m, i) => [m[1], i]).sort((x, y) => x[0] - y[0]).slice(0, Math.max(3, Math.floor(P.length * keep))).map((x) => x[1]);
+      const A = idx.map((i) => P[i]), B = idx.map((i) => M[i][0]);
+      const ma = [0, 1].map((k) => A.reduce((s0, q) => s0 + q[k], 0) / A.length), mb = [0, 1].map((k) => B.reduce((s0, q) => s0 + q[k], 0) / B.length);
+      let sxx = 0, sxy = 0;
+      A.forEach((q, i) => { const ux = q[0] - ma[0], uy = q[1] - ma[1], vx = B[i][0] - mb[0], vy = B[i][1] - mb[1]; sxx += ux * vx + uy * vy; sxy += ux * vy - uy * vx; });
+      const th = Math.atan2(sxy, sxx), co = Math.cos(th), si = Math.sin(th);
+      const t = [mb[0] - (ma[0] * co - ma[1] * si), mb[1] - (ma[0] * si + ma[1] * co)];
+      // M' = R(th)M + t 를 매개변수에 합침(회전 중심 o 고정)
+      const od = [o[0] + (+b.dx || 0), o[1] + (+b.dy || 0)];
+      b.rot = (+b.rot || 0) + th * 180 / Math.PI;
+      b.dx = od[0] * co - od[1] * si + t[0] - o[0];
+      b.dy = od[0] * si + od[1] * co + t[1] - o[1];
+      if (Math.abs(th) < 1e-7 && Math.hypot(t[0], t[1]) < 1e-4) break;
+    }
+    // 마무리: 꼭짓점끼리 가까우면(같은 모양) 꼭짓점 짝으로 한 번 더 정확히
+    {
+      const PM = planM(p), pairs = [];
+      for (const q of PM) { let bd = Infinity, bq = null; for (const r of cad) { const d = F.dist(q, r); if (d < bd) { bd = d; bq = r; } } if (bd < 1) pairs.push([q, bq]); }
+      if (pairs.length >= 3) {
+        const sv = { rot: b.rot, dx: b.dx, dy: b.dy }, sc = score();
+        const ma = [0, 1].map((k) => pairs.reduce((a, x) => a + x[0][k], 0) / pairs.length), mb = [0, 1].map((k) => pairs.reduce((a, x) => a + x[1][k], 0) / pairs.length);
+        let sxx = 0, sxy = 0;
+        for (const [q, r] of pairs) { const ux = q[0] - ma[0], uy = q[1] - ma[1], vx = r[0] - mb[0], vy = r[1] - mb[1]; sxx += ux * vx + uy * vy; sxy += ux * vy - uy * vx; }
+        const th = Math.atan2(sxy, sxx), co = Math.cos(th), si = Math.sin(th), t = [mb[0] - (ma[0] * co - ma[1] * si), mb[1] - (ma[0] * si + ma[1] * co)];
+        const od = [o[0] + (+b.dx || 0), o[1] + (+b.dy || 0)];
+        b.rot = (+b.rot || 0) + th * 180 / Math.PI; b.dx = od[0] * co - od[1] * si + t[0] - o[0]; b.dy = od[0] * si + od[1] * co + t[1] - o[1];
+        if (score() > sc) Object.assign(b, sv);
+      }
+    }
+    const after = score(), c1 = F.centroid(planM(p));
+    const res = { before, after, move: F.dist(c0, c1), rot: n180((+b.rot || 0) - (+save.rot || 0)) };
+    // 겹침이 줄면(모양이 다른 경우) 받아들이지 않음
+    const bad = !(after < before - 1e-6) || ov(planM(p)) < iou0 - 0.002 || (opt.maxMove != null && res.move > opt.maxMove) || (opt.maxRot != null && Math.abs(res.rot) > opt.maxRot);
+    if (bad) { Object.assign(b, save); res.ok = false; res.after = before; } else res.ok = true;
+    b.rot = Math.round(n180(+b.rot || 0) * 10000) / 10000; b.dx = Math.round((+b.dx || 0) * 1000) / 1000; b.dy = Math.round((+b.dy || 0) * 1000) / 1000;
+    b.dev = Math.round(res.after * 1000) / 1000;
+    return res;
   }
 
   /* 기준점 쌍(도면 원래 좌표 r ↔ 5186 m)으로 위치 맞추기: 1쌍 이동, 2쌍 이상 회전+이동(최소제곱) */
@@ -381,16 +467,20 @@ AP.SiteGeo = (() => {
               <label class="fld"><span>경계선</span><select data-sg-b="ci">${pb.cands.map((c, i) => `<option value="${i}" ${+pb.ci === i ? 'selected' : ''}>${esc(c.l)} · ${fmt(c.a * (pb.scale || 1) ** 2, 0)}㎡</option>`).join('')}</select></label>
               <label class="fld"><span>배치</span><select data-sg-b="mode"><option value="tm" ${pb.mode === 'tm' ? 'selected' : ''}>도면 좌표 그대로(TM)</option><option value="fit" ${pb.mode === 'fit' ? 'selected' : ''}>지적에 맞춤</option></select></label>
               <label class="fld"><span>단위</span><select data-sg-b="scale">${[[1, 'm'], [0.01, 'cm'], [0.001, 'mm']].map(([v, n]) => `<option value="${v}" ${+pb.scale === v ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
-              ${pb.mode === 'tm' ? `<label class="fld"><span>좌표계</span><select data-sg-b="crs">${['5186', '5185', '5187', '5188'].map((c) => `<option ${pb.crs === c ? 'selected' : ''}>${c}</option>`).join('')}</select></label>` : `<label class="fld"><span>회전</span><input type="number" step="0.1" data-sg-b="rot" value="${esc(pb.rot)}"><em>°</em></label>`}
+              ${pb.mode === 'tm' ? `<label class="fld"><span>좌표계</span><select data-sg-b="crs">${['5186', '5185', '5187', '5188'].map((c) => `<option ${pb.crs === c ? 'selected' : ''}>${c}</option>`).join('')}</select></label>` : ''}
+              <label class="fld"><span>회전${pb.mode === 'tm' ? '(보정)' : ''}</span><input type="number" step="0.01" data-sg-b="rot" value="${esc(pb.rot || 0)}"><em>°</em></label>
               <label class="fld"><span>동쪽 이동</span><input type="number" step="0.1" data-sg-b="dx" value="${esc(pb.dx || 0)}"><em>m</em></label>
               <label class="fld"><span>북쪽 이동</span><input type="number" step="0.1" data-sg-b="dy" value="${esc(pb.dy || 0)}"><em>m</em></label>
             </div>
             <p class="small">계획 대지 ${fmt(B.planM ? Math.abs(F.area(B.planM)) : 0)}㎡${pb.fit != null ? ` · 지적과 겹침 ${fmt(pb.fit, 1)}%` : ''}${pb.how ? ` · <span class="muted">${esc(pb.how)}</span>` : ''}${pb.err != null && (pb.pairs || []).length > 1 ? ` · 기준점 오차 ${fmt(pb.err, 2)}m` : ''}</p>
+            ${pb.dev != null ? `<p class="small">경계선 차이(가까운 70% 평균) <b>${fmt(pb.dev, 2)} m</b>${pb.dev > 0.5 ? ' <span class="sg-warn">— 모양이 다르거나 덜 맞았습니다. 기준점을 찍어 보세요.</span>' : ''}</p>` : ''}
+            ${pb.mode === 'tm' ? `<p class="small"><label class="chk"><input type="checkbox" data-sg-b="snap" ${pb.snap !== false ? 'checked' : ''}> 지적도(브이월드 연속지적도)에 맞춰 보정</label> ${pb.corr ? `<span class="muted">— ${fmt(pb.corr.m, 2)}m 이동 · ${fmt(pb.corr.deg, 2)}° 회전 보정. 측량 도면과 연속지적도는 몇 m 어긋날 수 있어 주변 3D·지적과 맞추려고 옮겼습니다.</span>` : ''}</p>` : ''}
             ${pb.ambig && !(pb.pairs || []).length ? '<p class="small sg-warn">경계 모양이 대칭에 가까워 방향(예: 180° 뒤집힘)이 확실하지 않습니다. 방위표를 넣거나 기준점 두 쌍을 찍어 확인하세요.</p>' : ''}
             <p class="small">${pb.north ? `방위표 인식: ${esc(pb.north.how)} — 도면에서 북쪽이 ${fmt(n180(pb.north.deg - 90), 1)}° 돌아가 있음 <label class="chk"><input type="checkbox" data-sg-b="useNorth" ${pb.useNorth !== false ? 'checked' : ''}> 방위표로 회전</label>` : '<span class="muted">방위표를 찾지 못했습니다(블록 이름 NORTH·방위 또는 블록 안 \'N\' 문자). 아래 기준점으로 맞출 수 있습니다.</span>'}</p>
             <div class="row gap wrap">
               <button class="small ${PICK.on ? 'primary' : ''}" data-sg="pick">${PICK.on ? '기준점 찍기 끝' : '기준점 찍어 맞추기'}</button>
               ${(pb.pairs || []).length ? `<button class="small" data-sg="pick-undo">마지막 기준점 취소</button><button class="small" data-sg="pick-clear">기준점 모두 지우기</button>` : ''}
+              <button class="small" data-sg="icp" title="지금 위치에서 경계선끼리 점 단위로 정밀하게 맞춥니다">경계 정밀 맞춤</button>
               <button class="small" data-sg="refit">다시 자동 맞춤</button>
             </div>
           </div>` : ''}
@@ -433,6 +523,7 @@ AP.SiteGeo = (() => {
     if (act === 'geom') return fetchGeom(p);
     if (act === 'plan-del') { delete p.site.planB; return commit(p, '계획 대지경계를 지웠습니다. 지적 경계로 계획합니다.'); }
     if (act === 'refit') { PICK.on = false; PICK.a = null; place(p, +p.site.planB.ci || 0, p.site.planB.mode); return commit(p); }
+    if (act === 'icp') { const r = icp(p); return commit(p, r && r.ok ? `정밀 맞춤 — ${fmt(r.move, 2)}m 이동, ${fmt(r.rot, 2)}° 회전 · 경계선 차이 ${fmt(r.after, 2)}m` : '더 맞출 곳이 없습니다(이미 가장 가깝거나 지적 경계 없음).'); }
     if (act === 'pick') { PICK.on = !PICK.on; PICK.a = null; return ctx.render(); }
     if (act === 'pick-undo' || act === 'pick-clear') {
       const pb = p.site.planB;
@@ -455,6 +546,7 @@ AP.SiteGeo = (() => {
       const p = cur(), b = p.site.planB, k = t.dataset.sgB;
       if (!b) return;
       if (k === 'on') b.on = t.checked;
+      else if (k === 'snap') { b.snap = t.checked; place(p, +b.ci || 0, 'tm'); }
       else if (k === 'useNorth') { b.useNorth = t.checked; place(p, +b.ci || 0, 'fit'); }
       else if (k === 'scale') { b.scale = +t.value; b.scaleSet = true; if ((b.pairs || []).length) solvePairs(p); else if (b.mode === 'fit') place(p, +b.ci || 0, 'fit'); }
       else if (k === 'ci') place(p, +t.value, b.mode);
