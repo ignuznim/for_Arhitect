@@ -334,13 +334,37 @@ AP.SAGeo = (() => {
   }
 
   /* ── 보행 네트워크 최단 거리 ── */
+  // lines: 점 배열 또는 { pts, lv }(lv: 0 지상, 그 밖은 다리·지하 — 같은 층끼리만 교차점에서 잇는다)
   function walkGraph(lines) {
     const key = (q) => `${Math.round(q[0] * 2)},${Math.round(q[1] * 2)}`;
     const id = new Map(), P = [], adj = [];
     const node = (q) => { const k = key(q); let i = id.get(k); if (i == null) { i = P.length; id.set(k, i); P.push(q); adj.push([]); } return i; };
-    for (const pts of lines) for (let i = 0; i < pts.length - 1; i++) {
-      const a = node(pts[i]), b = node(pts[i + 1]); if (a === b) continue;
-      const w = dist(P[a], P[b]); adj[a].push([b, w]); adj[b].push([a, w]);
+    // 선분 모으기
+    const S = [];
+    for (const L of lines) { const pts = Array.isArray(L) ? L : L.pts, lv = Array.isArray(L) ? 0 : (L.lv || 0); for (let i = 0; i < pts.length - 1; i++) S.push({ a: pts[i], b: pts[i + 1], lv, cut: [] }); }
+    // 공간 해시로 교차 찾기(꼭짓점을 공유하지 않는 교차로·횡단 보행로 연결)
+    const cs = 40, H = new Map();
+    S.forEach((g, i) => {
+      const x0 = Math.floor(Math.min(g.a[0], g.b[0]) / cs), x1 = Math.floor(Math.max(g.a[0], g.b[0]) / cs), y0 = Math.floor(Math.min(g.a[1], g.b[1]) / cs), y1 = Math.floor(Math.max(g.a[1], g.b[1]) / cs);
+      if ((x1 - x0 + 1) * (y1 - y0 + 1) > 400) return;
+      for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) { const k = x + ',' + y; (H.get(k) || H.set(k, []).get(k)).push(i); }
+    });
+    const seen = new Set();
+    for (const arr of H.values()) for (let u = 0; u < arr.length; u++) for (let v = u + 1; v < arr.length; v++) {
+      const i = arr[u], j = arr[v], pk = i < j ? i * 1e7 + j : j * 1e7 + i; if (seen.has(pk)) continue; seen.add(pk);
+      const g = S[i], h = S[j]; if (g.lv !== h.lv) continue;
+      const r = [g.b[0] - g.a[0], g.b[1] - g.a[1]], q = [h.b[0] - h.a[0], h.b[1] - h.a[1]], den = r[0] * q[1] - r[1] * q[0];
+      if (Math.abs(den) < 1e-9) continue;
+      const w = [h.a[0] - g.a[0], h.a[1] - g.a[1]], t = (w[0] * q[1] - w[1] * q[0]) / den, s2 = (w[0] * r[1] - w[1] * r[0]) / den;
+      if (t <= 1e-6 || t >= 1 - 1e-6 || s2 <= 1e-6 || s2 >= 1 - 1e-6) continue;
+      g.cut.push(t); h.cut.push(s2);
+    }
+    for (const g of S) {
+      const ts = [0, ...g.cut.sort((a, b) => a - b), 1], pts = ts.map((t) => [g.a[0] + (g.b[0] - g.a[0]) * t, g.a[1] + (g.b[1] - g.a[1]) * t]);
+      for (let i = 0; i < pts.length - 1; i++) {
+        const a = node(pts[i]), b = node(pts[i + 1]); if (a === b) continue;
+        const d = dist(P[a], P[b]); adj[a].push([b, d]); adj[b].push([a, d]);
+      }
     }
     return { P, adj };
   }

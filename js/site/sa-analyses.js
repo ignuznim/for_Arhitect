@@ -73,8 +73,8 @@ AP.SAAnalyses = (() => {
     return ctx.memo('walk', () => {
       if (!ctx.osm) return null;
       const lines = [];
-      for (const r of ctx.osm.roads) if (r.hw !== 'motorway' && !(r.tunnel && r.r <= 3)) lines.push(r.pts);
-      for (const f of ctx.osm.foot) lines.push(f.pts);
+      for (const r of ctx.osm.roads) if (r.hw !== 'motorway' && !(r.tunnel && r.r <= 3)) lines.push({ pts: r.pts, lv: r.tunnel ? -1 : r.bridge ? 1 : 0 });
+      for (const f of ctx.osm.foot) lines.push({ pts: f.pts, lv: f.tunnel ? -1 : 0 });
       if (!lines.length) return null;
       const g = G.walkGraph(lines);
       const ring = ctx.site ? ctx.site.ring : [[0, 0]];
@@ -521,22 +521,23 @@ AP.SAAnalyses = (() => {
     // 시각 표기(하지 경로)
     for (const h of [9, 12, 15]) { const s = pos(days[0][0], h); if (s.altitude > 0) paths.push({ t: 'label', p: toXY(s), text: `${h}시`, tid: `sun.h${h}`, role: 'lbl.sunh' }); }
     L.push({ id: 'paths', ko: '계절별 태양 경로', feats: paths });
-    // 그림자(동지 9·12·15시): 높이 정보가 있는 건물만(대지 반경 E*0.6)
-    const near = bldsIn(ctx, E * 0.6).filter((b) => b.h && G.dist(b.c, [0, 0]) < E * 0.6);
+    // 그림자(동지 9·12·15시): 대지 주변 150m 안, 높이 정보가 있는 건물만(시각마다 합집합으로 그림)
+    const RS = Math.min(150, E * 0.6), near = bldsIn(ctx, RS + 30).filter((b) => b.h && G.dist(b.c, [0, 0]) < RS);
     const sh = [];
     for (const h of [9, 12, 15]) {
       const s = pos(days[2][0], h); if (s.altitude <= 2) continue;
+      const nb = h === 12 ? near : near.filter((b) => G.dist(b.c, [0, 0]) < RS * 0.5);
       const Ls = 1 / Math.tan(s.altitude * Math.PI / 180), a = (s.azimuth + 180) * Math.PI / 180;
-      for (const b of near) { const dx = Math.sin(a) * b.h * Ls, dy = Math.cos(a) * b.h * Ls; sh.push({ t: 'area', ring: G.hull([...b.ring, ...b.ring.map((q) => [q[0] + dx, q[1] + dy])]), role: `sun.sh${h}` }); }
+      for (const b of nb) { const dx = Math.sin(a) * b.h * Ls, dy = Math.cos(a) * b.h * Ls; sh.push({ t: 'area', ring: G.hull([...b.ring, ...b.ring.map((q) => [q[0] + dx, q[1] + dy])]), role: `sun.sh${h}` }); }
     }
     L.unshift({ id: 'shadow', ko: '동지 그림자(9·12·15시)', feats: sh });
     L.push(...siteLayer(ctx));
-    const noH = bldsIn(ctx, E * 0.6).filter((b) => !b.h).length;
+    const noH = bldsIn(ctx, RS + 30).filter((b) => !b.h && G.dist(b.c, [0, 0]) < RS).length;
     return {
       status: 'ok', basis: 'derived', base: 'ghost', layers: L,
-      legend: [{ role: 'sun.summer', ko: '하지(6/21)' }, { role: 'sun.equinox', ko: '춘추분(3/20)' }, { role: 'sun.winter', ko: '동지(12/22)' }, { role: 'sun.alt', ko: '태양 고도 30°·60°' }, ...(sh.length ? [{ role: 'sun.sh12', ko: '동지 그림자(9·12·15시)' }] : [])],
+      legend: [{ role: 'sun.summer', ko: '하지(6/21)' }, { role: 'sun.equinox', ko: '춘추분(3/20)' }, { role: 'sun.winter', ko: '동지(12/22)' }, { role: 'sun.alt', ko: '태양 고도 30°·60°' }, ...(sh.length ? [{ role: 'sun.sh12', ko: '동지 12시 그림자' }, { role: 'sun.sh9', ko: '동지 9·15시 그림자 윤곽' }] : [])],
       facts,
-      notes: ['태양 위치는 천문 계산(NOAA 간이식)으로 정확합니다. 그림자는 건물 높이 정보(층수×3.3m 환산)가 있는 건물만 그렸고 지형은 반영하지 않았습니다.', ...(noH ? [`높이 정보가 없는 건물 ${noH}동은 그림자를 그리지 않았습니다.`] : [])],
+      notes: [`태양 위치는 천문 계산(NOAA 간이식)으로 정확합니다. 그림자는 대지 반경 ${RS}m 안에서 건물 높이 정보(층수×3.3m 환산)가 있는 건물만 그렸고 지형은 반영하지 않았습니다.`, ...(noH ? [`높이 정보가 없는 건물 ${noH}동은 그림자를 그리지 않았습니다.`] : [])],
       src: ['bld'], missing: near.length ? [] : ['건물 높이(그림자)'],
     };
   }

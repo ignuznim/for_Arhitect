@@ -88,7 +88,7 @@ AP.SARender = (() => {
       'sun.alt': { stroke: c('sun', -0.2), sw: 0.5, dash: '2 3' }, 'sun.horizon': { stroke: c('sun', -0.25), sw: 0.7 }, 'sun.tick': { stroke: c('sun', -0.25), sw: 0.6 },
       'sun.summer': { stroke: c('sun', -0.15), sw: 2.2, cap: 'round' }, 'sun.equinox': { stroke: c('sun', 0.05), sw: 1.4, dash: '5 3', cap: 'round' }, 'sun.winter': { stroke: mix(C.sun, '#c0643a', 0.45), sw: 2.2, cap: 'round' },
       'sun.hour': { mk: 'circle', r: 1.7, fill: c('sun', -0.35) },
-      'sun.sh9': { fill: ink, op: 0.1 }, 'sun.sh12': { fill: ink, op: 0.12 }, 'sun.sh15': { fill: ink, op: 0.1 },
+      'sun.sh9': { fill: 'none', stroke: '#9b9690', sw: 0.4, dash: '2 2' }, 'sun.sh12': { fill: ink, gop: 0.16 }, 'sun.sh15': { fill: 'none', stroke: '#9b9690', sw: 0.4, dash: '2 2' },
       'wind.w': { stroke: c('wind', -0.25), sw: 0.7, arrow: true, small: true, op: 0.85 }, 'wind.s': { stroke: c('wind', 0.35), sw: 0.7, arrow: true, small: true, op: 0.85 },
       'wind.wArrow': { stroke: c('wind', -0.4), sw: 3.2, arrow: true }, 'wind.sArrow': { stroke: c('wind', 0.15), sw: 3.2, arrow: true },
       'wind.shield': { fill: c('wind', 0.55), pat: ['hatch', c('wind', -0.3)], stroke: c('wind', -0.3), sw: 0.5 }, 'wind.rose': { fill: c('wind', 0) },
@@ -708,8 +708,8 @@ AP.SARender = (() => {
       s += C.text(`ter.sec.${nm}0`, nm, e0[0] - 10, e0[1] + 12, { fs: 10, fw: 700, fill: T.site }) + C.text(`ter.sec.${nm}1`, nm + "'", e1[0] + 4, e1[1] - 4, { fs: 10, fw: 700, fill: T.site });
     }
     // 표고 눈금(옆면)
-    for (let z = Math.ceil(g.lo / idx) * idx; z <= g.hi; z += idx) { const p = pjM([-E, -E], (z - g.lo) * ex); s += `<path d="M${n1(p[0] - 4)} ${n1(p[1])}H${n1(p[0])}" stroke="${T.ink}" stroke-width=".5"/>` + C.text(`ter.z.${z}`, `${z}m`, p[0] - 6, p[1] + 3, { fs: 7.5, anchor: 'end', fill: T.mute }); }
-    s += C.text('ter.section.note', '옆면: 실제 표고 단면(지질·지반 정보 아님)', oxM - 350, oyM + 125, { fs: 8, fill: T.mute });
+    for (let z = Math.ceil(g.lo / idx) * idx; z <= g.hi; z += idx) { const p = pjM([-E, E], (z - g.lo) * ex); s += `<path d="M${n1(p[0] - 4)} ${n1(p[1])}H${n1(p[0])}" stroke="${T.ink}" stroke-width=".5"/>` + C.text(`ter.z.${z}`, `${z}m`, p[0] - 6, p[1] + 3, { fs: 7.5, anchor: 'end', fill: T.mute }); }
+    s += C.text('ter.section.note', '옆면: 실제 표고 단면(지질·지반 정보 아님)', pjM([-E, E], (g.hi - g.lo) * ex)[0] - 40, pjM([-E, E], (g.hi - g.lo) * ex)[1] - 18, { fs: 8, fill: T.mute });
     // 오른쪽: 분해 6층(지형 모양 그대로)
     const kS = 300 / (4 * E * C30), oxS = W - 470, gapS = Math.max(108, 2 * E * S30 * kS * 0.95);
     const exS = ex;
@@ -852,14 +852,14 @@ AP.SARender = (() => {
     if (ctx.site) { s += C.text('pn.dsite', `대지 경계: ${ctx.site.src}`, cx, y, { fs: 9.5, fill: T.mute }); y += 18; }
     s += C.text('pn.basis', '표기: 공간정보(자료 그대로) · 자료 기반 산출 · 추정 모형 · 자료 부족', cx, H - 90, { fs: 9, fill: T.mute });
     // 가운데: 분해 등각(내장 SVG)
-    const nest = (svg, x, y2, w, h) => svg.replace(/^<svg /, `<svg x="${x}" y="${y2}" width="${w}" height="${h}" preserveAspectRatio="xMidYMin meet" `);
+    const nest = (svg, x, y2, w, h) => svg.replace(/^<svg /, `<svg x="${x}" y="${y2}" width="${w}" height="${h}" preserveAspectRatio="xMidYMid meet" `);
     const isoList = (o.isoIds || ['strategy', 'transport', 'landscape', 'hydrology']).map((id) => ({ an: A.byId(id), res: A.run(ctx, id, o) }));
     const isoSvg = iso(ctx, isoList, { ...o, reg: C.texts });
-    s += nest(isoSvg, 560, 60, 820, H - 120);
+    s += nest(isoSvg, 540, 60, 860, H - 120);
     // 오른쪽: 원형 2×3
     const gl = (o.gridIds || ['location', 'roads', 'sun', 'figure', 'walking', 'use']).map((id) => ({ an: A.byId(id), res: A.run(ctx, id, o) }));
     const gridSvg = grid(ctx, gl, { ...o, cols: 2, reg: C.texts, title: ' ' });
-    s += nest(gridSvg, 1400, 60, 940, H - 120);
+    s += nest(gridSvg, 1410, 60, 910, H - 120);
     return wrapSvg(C, W, H, s, T.paper);
   }
 
