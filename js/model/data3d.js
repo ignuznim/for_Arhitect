@@ -147,8 +147,8 @@ AP.M3 = (() => {
       const pr = f.properties || {};
       const floors = num(pr.gro_flo_co ?? pr.grnd_flr ?? pr.flr_co);
       const under = num(pr.und_flo_co);
-      const use = useOf(pr.bdtyp_cd ?? pr.main_purps_cd ?? pr.bld_prps_cd);
-      for (const ring of ringsOf(f.geometry)) buildings.push({ ring: proj(ring), floors: floors || null, under, use, name: pr.buld_nm || pr.bld_nm || '' });
+      const code = String(pr.bdtyp_cd ?? pr.main_purps_cd ?? pr.bld_prps_cd ?? ''), use = useOf(code);
+      for (const ring of ringsOf(f.geometry)) buildings.push({ ring: proj(ring), floors: floors || null, under, use, code, name: pr.buld_nm || pr.bld_nm || '' });
     }
     const parcels = [];
     for (const f of pf) {

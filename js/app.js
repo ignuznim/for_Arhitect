@@ -85,7 +85,7 @@
     $('#pageTitle').textContent = state.tab === 'report' ? '법규 검토 보고서' : nav ? nav.textContent.replace(nav.querySelector('i').textContent, '') : '';
     $('#ctx').innerHTML = contextBar(p);
     const view = $('#view');
-    const fn = { project: viewProject, site: viewSite, model: viewModel, review: viewReview, report: viewReport, schedule: viewSchedule, checklist: viewChecklist, records: viewRecords, drawings: viewDrawings, siteinfo: viewMod, parking: viewMod, program: viewMod, lawdb: viewLawDB, settings: viewSettings }[state.tab];
+    const fn = { project: viewProject, site: viewSite, model: viewModel, review: viewReview, report: viewReport, schedule: viewSchedule, checklist: viewChecklist, records: viewRecords, drawings: viewDrawings, siteinfo: viewMod, studio: viewMod, parking: viewMod, program: viewMod, lawdb: viewLawDB, settings: viewSettings }[state.tab];
     view.innerHTML = fn(p);
     document.body.classList.toggle('tab-model', state.tab === 'model');
     if (state.focusAddr) {
@@ -109,7 +109,7 @@
   }
 
   /* 대지 분석 · 주차 계획 · 평면 구성 — 각 모듈이 #modroot 안을 직접 그리고 이벤트를 처리 */
-  const MODS = { siteinfo: 'SiteInfo', parking: 'Parking', program: 'Program' };
+  const MODS = { siteinfo: 'SiteInfo', studio: 'SiteStudio', parking: 'Parking', program: 'Program' };
   function viewMod() { return '<div id="modroot" class="modroot"></div>'; }
   const modCtx0 = { current: () => current(), save: (p) => save(p), toast: (m) => toast(m), render: () => render(), caps: () => state.caps || {} };
   AP.SiteGeo.bind(modCtx0);

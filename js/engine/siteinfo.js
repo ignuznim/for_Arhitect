@@ -52,9 +52,6 @@ AP.SiteInfo = (() => {
     plan: [['토지이음(토지이용계획·고시)', 'https://www.eum.go.kr'], ['서울 도시계획포털', 'https://urban.seoul.go.kr'], ['정비사업 정보몽땅(서울)', 'https://cleanup.seoul.go.kr']],
   };
   const DG = [
-    { id: 'layers', name: '레이어 매핑' },
-    { id: 'terrain', name: '지형 매핑' },
-    { id: 'circles', name: '원형 분석 6종' },
     { id: 'access', name: '교통 접근성' },
     { id: 'roads', name: '도로 위계 · 동선' },
     { id: 'land', name: '토지이용 · 개발계획' },
@@ -68,9 +65,8 @@ AP.SiteInfo = (() => {
     const s = p.si;
     s.traffic = s.traffic || []; s.pop = s.pop || []; s.devs = s.devs || [];
     s.swot = s.swot || { S: '', W: '', O: '', T: '' };
-    s.dg = s.dg || 'layers';
+    if (!s.dg || /^(layers|terrain|circles)$/.test(s.dg)) s.dg = 'access';
     s.labels = s.labels !== false;
-    s.layerOn = Object.assign({ hydro: true, green: true, move: true, plan: true, arch: true }, s.layerOn || {});
     return s;
   }
   const siteLL = (p) => (p.site.lon && p.site.lat ? [+p.site.lon, +p.site.lat] : null);
@@ -577,9 +573,6 @@ out tags geom;`;
   }
 
   function diagram(p, id, A, labels = true) {
-    if (id === 'layers') return AP.SiteLayers.svg(p, A, S.data, { labels });
-    if (id === 'terrain') return AP.SiteTerrain.svg(p, A, S.data, { labels });
-    if (id === 'circles') return AP.SiteCircles.svg(p, A, S.data, { labels });
     if (id === 'sun') return dgSun(p, A);
     if (id === 'wind') return dgWind(p, A);
     if (!S.data || !S.data.osm) return '';
@@ -640,15 +633,8 @@ out tags geom;`;
       <div class="row gap wrap"><h3 class="grow">대지 분석 다이어그램</h3>
         <div class="seg">${DG.map((g) => `<button class="${dgId === g.id ? 'on' : ''}" data-si="dg" data-id="${g.id}">${g.name}</button>`).join('')}</div>
       </div>
-      ${dgId === 'layers' ? `<div class="row gap wrap small si-layer-opts"><span class="muted">층</span>${AP.SiteLayers.LAYERS.map((L) => `<label class="chk"><input type="checkbox" data-sif="layerOn.${L.id}" ${si.layerOn[L.id] ? 'checked' : ''}> ${esc(L.ko)}</label>`).join('')}
-        <label class="chk">범위 <select data-sif="layerR">${[[200, '400m'], [320, '640m'], [420, '840m']].map(([v, t]) => `<option value="${v}" ${+(si.layerR || 320) === v ? 'selected' : ''}>${t} 사방</option>`).join('')}</select></label>
-        ${D.d3 && D.d3.dem ? '' : `<span class="muted">${S.err.dem ? '공개 표고를 받지 못했습니다: ' + esc(S.err.dem) : '공개 표고를 받는 중이거나 아직 없습니다 — [다시 불러오기]를 누르세요.'}</span>`}</div>` : ''}
-      ${dgId === 'terrain' ? `<div class="row gap wrap small si-layer-opts"><label class="chk">범위 <select data-sif="terR">${[[150, '300m'], [220, '440m'], [320, '640m']].map(([v, t]) => `<option value="${v}" ${+(si.terR || 220) === v ? 'selected' : ''}>${t} 사방</option>`).join('')}</select></label>
-        <span class="muted">지층은 개념 단면이며, 조망은 눈높이 12m · 주변 건물 높이를 반영합니다.</span>
-        ${D.d3 && D.d3.dem ? '' : `<span class="muted">${S.err.dem ? '공개 표고를 받지 못했습니다: ' + esc(S.err.dem) : '공개 표고를 받는 중이거나 아직 없습니다 — [다시 불러오기]를 누르세요.'}</span>`}</div>` : ''}
-      ${dgId === 'circles' ? `<div class="row gap wrap small si-layer-opts"><label class="chk">원 반경 <select data-sif="circR">${[[300, '300m'], [450, '450m'], [600, '600m']].map(([v, t]) => `<option value="${v}" ${+(si.circR || 450) === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
-        ${D.d3 && D.d3.buildings && D.d3.buildings.length ? '' : '<span class="muted">건물·용도 원은 3D 탭에서 주변 건물을 불러온 뒤 [다시 불러오기]를 누르면 채워집니다.</span>'}</div>` : ''}
-      <div class="si-fig ${/^(layers|terrain|circles)$/.test(dgId) ? 'tall' : ''}">${svg || '<p class="muted">먼저 [주변 정보 불러오기]를 누르세요.</p>'}</div>
+      <p class="small muted">공모전 패널 수준의 대지 분석 다이어그램(17종, 분해 등각·원형·지형)은 <a href="#" onclick="document.querySelector('#tabs [data-tab=studio]').click();return false">P1 대지 분석 다이어그램</a> 탭에서 만듭니다.</p>
+      <div class="si-fig">${svg || '<p class="muted">먼저 [주변 정보 불러오기]를 누르세요.</p>'}</div>
       <div class="row gap wrap">
         <label class="chk"><input type="checkbox" data-sif="labels" ${si.labels ? 'checked' : ''}> 이름 표시</label>
         <span class="grow"></span>
@@ -852,5 +838,5 @@ out tags geom;`;
 
   function unmount() { S.el = null; }
 
-  return { mount, unmount, analyze, parseOSM, climateOf, suggest, ROAD, _S: S };
+  return { mount, unmount, analyze, parseOSM, climateOf, suggest, ROAD, overpass, fetchClimate, prevailing, _S: S };
 })();
