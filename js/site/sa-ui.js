@@ -11,8 +11,12 @@ AP.SiteStudio = (() => {
   const S = { el: null, ctx: null, app: null, pid: null, data: null, status: {}, last: null, texts: [], timer: null, busy: false, msg: '' };
 
   const TYPES = [
-    { id: 'auto', ko: '자동 선택' }, { id: 'plan', ko: '평면(정사각)' }, { id: 'circle', ko: '원형' }, { id: 'grid', ko: 'B 원형 그리드' },
-    { id: 'iso', ko: 'A 분해 등각' }, { id: 'terrain', ko: 'C 지형 분석' }, { id: 'compare', ko: '비교(2개)' }, { id: 'panel', ko: '전체 패널(A판)' },
+    { id: 'auto', ko: '자동 선택', short: '자동' }, { id: 'plan', ko: '평면(정사각)', short: '평면' }, { id: 'circle', ko: '원형', short: '원형' },
+    { id: 'grid', ko: 'B 원형 그리드', short: '원형 그리드', note: '같은 중심·축척의 원형 지도를 2×3 또는 3×3으로 모읍니다.' },
+    { id: 'iso', ko: 'A 분해 등각', short: '분해 등각', note: '실제 지형·건물 위에 분석 판을 띄워 쌓습니다. 맨 아래 현황은 항상 들어갑니다.' },
+    { id: 'terrain', ko: 'C 지형 분석', short: '지형', note: '등고선 덩어리, 실제 단면, 분해 소판 6장, 경사 분포.' },
+    { id: 'compare', ko: '비교(2개)', short: '비교', note: '선택한 분석과 다른 분석 하나를 나란히 놓습니다.' },
+    { id: 'panel', ko: '전체 패널(A판)', short: '패널', note: '제목·핵심 결과·자료 + 분해 등각 + 원형 그리드를 한 장에 배치합니다.' },
   ];
   const PRESETS = {
     pastel: { ko: '파스텔(기본)', theme: {} },
@@ -45,44 +49,59 @@ AP.SiteStudio = (() => {
     return { type: t, ids: [an.id] };
   }
 
-  /* ── 그리기 ── */
+  /* ── 그리기 ──
+   *  왼쪽: 분석 항목 / 가운데: 유형·확대·층 + 미리보기 + 내보내기 줄 / 오른쪽: 분석 정보 + 접는 설정(옵션·스타일·말로 고치기·글자)
+   *  자료 상태와 [자료 받기]는 페이지 머리(sa-page.js)에 있다. */
+  const det = (s, id, title, body, open) => `<details class="sa-grp" data-grp="${id}" ${(s.open || {})[id] ?? open ? 'open' : ''}><summary>${title}</summary><div class="sa-grp-b">${body}</div></details>`;
   function html(p) {
     const s = settings(p), ctx = S.data, L = A().LIST;
-    const site = ctx && ctx.site;
-    const chip = (id, ko) => { const st = S.status[id] || (ctx && ctx.prov[{ osm: 'osm', vw: 'bld', dem: 'dem', clim: 'clim' }[id]] ? { s: 'ok' } : { s: 'idle' }); const cls = { ok: 'ok', busy: 'busy', err: 'err', none: 'none', idle: '' }[st.s]; return `<span class="sa-chip ${cls}" title="${esc(st.info || '')}">${ko}${st.s === 'busy' ? ' …' : st.s === 'err' ? ' ✕' : st.s === 'ok' ? ' ✓' : st.s === 'none' ? ' –' : ''}</span>`; };
     const res = ctx ? A().run(ctx, s.sel, opts(s)) : null;
     const an = A().byId(s.sel);
     const view = viewOf(s);
     const single = ['plan', 'circle'].includes(view.type);
-    return `<div class="sa-app">
-    <div class="sa-top">
-      <div class="sa-top-l"><b>${esc(p.name || '프로젝트')}</b><span>${esc(p.site.address || '주소 미입력')}</span><span>${site ? `대지 ${Math.round(site.area).toLocaleString()}㎡` : '대지 경계 없음'}</span><span>분석 범위 ${Math.round(2 * s.E)} × ${Math.round(2 * s.E)}m</span></div>
-      <div class="sa-top-r">${chip('osm', '도로·녹지·시설')}${chip('vw', '건물')}${chip('dem', '표고')}${chip('clim', '바람')}
-        <button data-sa="collect" ${S.busy ? 'disabled' : ''}>${ctx && ctx.osm ? '자료 다시 받기' : '자료 받기'}</button></div>
-    </div>
-    ${S.msg ? `<div class="sa-msg">${esc(S.msg)}</div>` : ''}
-    <div class="sa-body">
-      <aside class="sa-left">
-        <h4>분석 항목</h4>
-        ${Object.entries(A().CATS).map(([c, ko]) => `<div class="sa-cat"><div class="sa-cat-h">${c} · ${ko}</div>${L.filter((x) => x.cat === c).map((x) => { const r = ctx ? A().run(ctx, x.id, opts(s)) : null; return `<button class="sa-item ${s.sel === x.id ? 'on' : ''}" data-sa="sel" data-id="${x.id}"><i>${String(x.no).padStart(2, '0')}</i>${esc(x.ko)}<em class="st-${r ? r.status : 'idle'} b-${r ? r.basis : ''}" title="${r ? stTxt(r) : ''}"></em></button>`; }).join('')}</div>`).join('')}
-        <h4>다이어그램 유형</h4>
-        <div class="sa-types">${TYPES.map((t) => `<label><input type="radio" name="sa-type" data-saf="type" value="${t.id}" ${s.type === t.id ? 'checked' : ''}> ${t.ko}</label>`).join('')}</div>
+    const multi = { grid: 'gridIds', iso: 'isoIds' }[s.type];
+    const optHtml = `
+        <label class="sa-f">분석 범위 <select data-saf="E">${[[300, '600m'], [450, '900m'], [600, '1.2km'], [800, '1.6km'], [1000, '2km'], [1300, '2.6km']].map(([v, t]) => `<option value="${v}" ${+s.E === v ? 'selected' : ''}>${t} 사방</option>`).join('')}</select></label>
+        <label class="sa-f">등고선 간격 <select data-saf="ci"><option value="">자동</option>${[1, 2, 5, 10, 20].map((v) => `<option value="${v}" ${+s.ci === v ? 'selected' : ''}>${v}m</option>`).join('')}</select></label>
+        <label class="sa-f">조망 눈높이 <select data-saf="eye">${[1.6, 6, 12, 21, 30, 45].map((v) => `<option value="${v}" ${+s.eye === v ? 'selected' : ''}>${v}m</option>`).join('')}</select></label>
+        <label class="sa-f">배치 이격(가정) <select data-saf="setback">${[0, 1, 2, 3, 5].map((v) => `<option value="${v}" ${+s.setback === v ? 'selected' : ''}>${v}m</option>`).join('')}</select></label>
         ${s.type === 'compare' ? `<label class="sa-f">비교 대상 <select data-saf="cmp">${L.filter((x) => x.id !== s.sel).map((x) => `<option value="${x.id}" ${s.cmp === x.id ? 'selected' : ''}>${x.no}. ${esc(x.ko)}</option>`).join('')}</select></label>` : ''}
-        ${s.type === 'grid' ? `<label class="sa-f">배열 <select data-saf="gridCols">${[[3, '3열'], [2, '2열']].map(([v, t]) => `<option value="${v}" ${+s.gridCols === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label><p class="sa-hint">아래 목록의 ‘원형’ 칸으로 고르고 ▲▼로 순서를 바꿉니다(최대 9).</p>` : ''}
-        ${s.type === 'iso' ? '<p class="sa-hint">아래 목록의 ‘등각’ 칸으로 층을 고르고 ▲▼로 순서(위→아래)를 바꿉니다. 맨 아래 현황(실제 지형)은 항상 들어갑니다.</p>' : ''}
-        <h4>색 테마</h4>
+        ${s.type === 'grid' ? `<label class="sa-f">원형 배열 <select data-saf="gridCols">${[[3, '3열'], [2, '2열']].map(([v, t]) => `<option value="${v}" ${+s.gridCols === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>` : ''}`;
+    const styleHtml = `
         <div class="sa-presets">${Object.entries(PRESETS).map(([k, v]) => `<button data-sa="preset" data-id="${k}" class="${(s.preset || 'pastel') === k ? 'on' : ''}">${v.ko}</button>`).join('')}</div>
         <div class="sa-colors">${Object.entries(CAT_KO).map(([k, ko]) => `<label title="${ko}"><input type="color" data-sacol="${k}" value="${(k === 'site' ? s.theme.site : (s.theme.cat || {})[k]) || (k === 'site' ? R().DEF.site : R().DEF.cat[k])}"><span>${ko}</span></label>`).join('')}</div>
+        <label class="sa-f">선 두께 <input type="range" min="0.5" max="2" step="0.05" data-saft="lineScale" value="${s.theme.lineScale || 1}"></label>
+        <label class="sa-f">글자 크기 <input type="range" min="0.7" max="1.6" step="0.05" data-saft="fontScale" value="${s.theme.fontScale || 1}"></label>
+        <label class="sa-f">이 분석 강조 <input type="range" min="0.4" max="1.8" step="0.1" data-saemph="${an ? an.color : ''}" value="${(s.theme.emph || {})[an ? an.color : ''] || 1}"></label>
+        <label class="chk"><input type="checkbox" data-saft="labels" ${s.theme.labels === false ? '' : 'checked'}> 지도 라벨 표시</label>`;
+    return `<div class="sa-app">
+    ${S.msg ? `<div class="sa-msg">${esc(S.msg)}<button class="sa-x" data-sa="msgx" title="닫기">×</button></div>` : ''}
+    <div class="sa-body">
+      <aside class="sa-left">
+        ${Object.entries(A().CATS).map(([c, ko]) => `<div class="sa-cat"><div class="sa-cat-h">${c} · ${ko}</div>${L.filter((x) => x.cat === c).map((x) => {
+          const r = ctx ? A().run(ctx, x.id, opts(s)) : null, on = multi ? s[multi].includes(x.id) : s.sel === x.id;
+          return `<button class="sa-item ${on ? 'on' : ''}" data-sa="${multi ? 'pick' : 'sel'}" data-id="${x.id}"><i>${String(x.no).padStart(2, '0')}</i>${esc(x.ko)}${multi && on ? `<b class="sa-ord">${s[multi].indexOf(x.id) + 1}</b>` : ''}<em class="st-${r ? r.status : 'idle'} b-${r ? r.basis : ''}" title="${r ? stTxt(r) : ''}"></em></button>`;
+        }).join('')}</div>`).join('')}
+        <p class="sa-legend"><em class="st-ok"></em>자료 <em class="st-ok b-model"></em>추정 <em class="st-partial"></em>일부 부족 <em class="st-none"></em>부족</p>
       </aside>
       <section class="sa-center">
         <div class="sa-tool">
-          <button data-sa="zoom" data-v="-1" title="축소">−</button><span class="sa-zoom">${s.zoom ? Math.round(s.zoom * 100) + '%' : '맞춤'}</span><button data-sa="zoom" data-v="1" title="확대">+</button><button data-sa="zoom" data-v="0">맞춤</button>
-          <span class="sa-sep"></span>
-          ${single && res ? res.layers.map((l) => `<label class="sa-lay"><input type="checkbox" data-salay="${l.id}" ${s.hide[an.id] && s.hide[an.id][l.id] ? '' : 'checked'}> ${esc(l.ko)}</label>`).join('') : `<span class="muted small">${esc(TYPES.find((t) => t.id === (s.type === 'auto' ? 'plan' : s.type)).ko)}</span>`}
+          <div class="sa-seg">${TYPES.map((t) => `<button class="${s.type === t.id ? 'on' : ''}" data-sa="type" data-id="${t.id}">${t.short}</button>`).join('')}</div>
           <span class="grow"></span>
-          <button data-sa="regen" title="이 다이어그램을 다시 계산">다시 생성</button>
+          <button data-sa="zoom" data-v="-1" title="축소">−</button><span class="sa-zoom">맞춤</span><button data-sa="zoom" data-v="1" title="확대">+</button><button data-sa="zoom" data-v="0" title="화면에 맞춤">⤢</button>
         </div>
-        <div class="sa-stage" id="saStage"><div class="sa-canvas" id="saCanvas">${ctx ? '' : '<p class="muted">자료가 없습니다. 위의 [자료 받기]를 누르세요(대지 탭에서 주소·지적 경계를 먼저 정하면 정확해집니다).</p>'}</div></div>
+        ${single && res && res.layers.length > 1 ? `<div class="sa-tool sa-tool2">${res.layers.map((l) => `<label class="sa-lay"><input type="checkbox" data-salay="${l.id}" ${s.hide[an.id] && s.hide[an.id][l.id] ? '' : 'checked'}> ${esc(l.ko)}</label>`).join('')}</div>` : ''}
+        ${multi ? `<div class="sa-tool sa-tool2"><span class="muted">왼쪽 목록에서 ${s.type === 'grid' ? '원형 그리드에 넣을 항목(최대 9)' : '분해 등각에 쌓을 층(위→아래, 최대 7)'}을 눌러 넣고 뺍니다.</span>${s[multi].map((id, i) => `<span class="sa-tag">${i + 1}. ${esc(A().byId(id).ko)}<button class="sa-mini" data-sa="mv" data-list="${multi}" data-id="${id}" data-d="-1" title="앞으로">‹</button><button class="sa-mini" data-sa="mv" data-list="${multi}" data-id="${id}" data-d="1" title="뒤로">›</button></span>`).join('')}</div>` : ''}
+        <div class="sa-stage" id="saStage"><div class="sa-canvas" id="saCanvas">${ctx ? '' : '<p class="muted">자료가 없습니다. 페이지 위의 [자료 받기]를 누르세요(01 대지 탭에서 주소·필지를 먼저 정하면 정확해집니다).</p>'}</div></div>
+        <div class="sa-tool sa-exp">
+          <span class="muted">내보내기</span>
+          <select data-saf="paper">${['A1', 'A2', 'A3', 'A4'].map((v) => `<option ${s.paper === v ? 'selected' : ''}>${v}</option>`).join('')}</select>
+          <select data-saf="orient"><option value="landscape" ${s.orient === 'landscape' ? 'selected' : ''}>가로</option><option value="portrait" ${s.orient === 'portrait' ? 'selected' : ''}>세로</option></select>
+          <select data-saf="dpi">${[150, 200, 300].map((v) => `<option value="${v}" ${+s.dpi === v ? 'selected' : ''}>${v}dpi</option>`).join('')}</select>
+          <button data-sa="svg">SVG</button><button data-sa="png">PNG</button><button data-sa="pdf" title="인쇄 창에서 ‘PDF로 저장’ — 선·글자가 벡터로 저장됩니다">PDF</button>
+          <span class="grow"></span>
+          <button data-sa="all" class="ghost">17종 SVG 모두</button>
+        </div>
       </section>
       <aside class="sa-right">
         ${res && single ? `<div class="sa-info"><div class="sa-info-h"><i>${String(an.no).padStart(2, '0')}</i><b>${esc(an.ko)}</b><span>${esc(an.en)}</span></div>
@@ -90,39 +109,13 @@ AP.SiteStudio = (() => {
           ${res.facts.length ? `<table class="sa-facts">${res.facts.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join('')}</table>` : ''}
           ${res.missing && res.missing.length ? `<div class="sa-miss"><b>부족한 자료</b><ul>${res.missing.map((m) => `<li>${esc(m)}</li>`).join('')}</ul></div>` : ''}
           ${res.notes.length ? `<div class="sa-notes">${res.notes.map((n) => `<p>${esc(n)}</p>`).join('')}</div>` : ''}
-          <div class="sa-src"><b>출처</b> ${esc(srcOf(ctx, res))}</div></div>` : ''}
-        <h4>생성 옵션</h4>
-        <label class="sa-f">분석 범위 <select data-saf="E">${[[300, '600m'], [450, '900m'], [600, '1.2km'], [800, '1.6km'], [1000, '2km'], [1300, '2.6km']].map(([v, t]) => `<option value="${v}" ${+s.E === v ? 'selected' : ''}>${t} 사방</option>`).join('')}</select></label>
-        <label class="sa-f">등고선 간격 <select data-saf="ci"><option value="">자동</option>${[1, 2, 5, 10, 20].map((v) => `<option value="${v}" ${+s.ci === v ? 'selected' : ''}>${v}m</option>`).join('')}</select></label>
-        <label class="sa-f">조망 눈높이 <select data-saf="eye">${[1.6, 6, 12, 21, 30, 45].map((v) => `<option value="${v}" ${+s.eye === v ? 'selected' : ''}>${v}m</option>`).join('')}</select></label>
-        <label class="sa-f">배치 이격(가정) <select data-saf="setback">${[0, 1, 2, 3, 5].map((v) => `<option value="${v}" ${+s.setback === v ? 'selected' : ''}>${v}m</option>`).join('')}</select></label>
-        <label class="sa-f">선 두께 <input type="range" min="0.5" max="2" step="0.05" data-saft="lineScale" value="${s.theme.lineScale || 1}"></label>
-        <label class="sa-f">글자 크기 <input type="range" min="0.7" max="1.6" step="0.05" data-saft="fontScale" value="${s.theme.fontScale || 1}"></label>
-        <label class="sa-f">분석 강조(투명도) <input type="range" min="0.4" max="1.8" step="0.1" data-saemph="${an ? an.color : ''}" value="${(s.theme.emph || {})[an ? an.color : ''] || 1}"></label>
-        <label class="chk"><input type="checkbox" data-saft="labels" ${s.theme.labels === false ? '' : 'checked'}> 지도 라벨 표시</label>
-        <h4>말로 고치기</h4>
-        <div class="sa-nl"><input type="text" id="saNL" placeholder="예: 교통 분석을 주황색 계열로 변경해줘"><button data-sa="nl">적용</button></div>
-        <div class="sa-nl-ex">${['수계 분석을 더 강조해줘', '대지 경계를 붉은색으로', '등고선 간격을 더 촘촘하게', '공모전 패널 스타일로 정리해줘'].map((t) => `<button data-sa="nlex" data-t="${esc(t)}">${esc(t)}</button>`).join('')}</div>
-        <h4>글자 · 라벨 · 범례 편집 <button class="sa-mini" data-sa="textReset" title="고친 글자를 모두 원래대로">원래대로</button></h4>
-        <input type="search" id="saTextQ" placeholder="찾기" class="sa-textq">
-        <div class="sa-texts" id="saTexts"></div>
+          <div class="sa-src">출처 · ${esc(srcOf(ctx, res))}</div></div>`
+        : `<div class="sa-info"><div class="sa-info-h"><b>${esc(TYPES.find((t) => t.id === s.type).ko)}</b></div><p class="sa-hint">${esc(TYPES.find((t) => t.id === s.type).note || '')}</p></div>`}
+        <div class="sa-nl"><input type="text" id="saNL" placeholder="말로 고치기 — 예: 교통을 주황색으로, 등고선 2m"><button data-sa="nl">적용</button></div>
+        ${det(s, 'opt', '생성 옵션', optHtml, true)}
+        ${det(s, 'style', '색 · 선 · 글자', styleHtml, false)}
+        ${det(s, 'text', '글자 · 라벨 편집', `<div class="row gap"><input type="search" id="saTextQ" placeholder="찾기" class="sa-textq"><button class="sa-mini" data-sa="textReset" title="고친 글자를 모두 원래대로">원래대로</button></div><p class="sa-hint">그림 속 글자를 누르면 여기서 바로 고칠 수 있습니다.</p><div class="sa-texts" id="saTexts"></div>`, false)}
       </aside>
-    </div>
-    <div class="sa-bottom">
-      <table class="sa-list"><thead><tr><th>번호</th><th>다이어그램</th><th>상태</th><th>원형</th><th>등각</th><th></th></tr></thead><tbody>
-      ${L.map((x) => { const r = ctx ? A().run(ctx, x.id, opts(s)) : null; const gi = s.gridIds.indexOf(x.id), ii = s.isoIds.indexOf(x.id); return `<tr class="${s.sel === x.id ? 'on' : ''}"><td>${String(x.no).padStart(2, '0')}</td><td><a href="#" data-sa="sel" data-id="${x.id}">${esc(x.ko)}</a> <span class="muted small">${esc(x.en)}</span></td><td><span class="sa-st st-${r ? r.status : 'idle'} b-${r ? r.basis : ''}">${r ? stTxt(r) : '-'}</span></td>
-        <td><input type="checkbox" data-sagrid="${x.id}" ${gi >= 0 ? 'checked' : ''}>${gi >= 0 ? `<button class="sa-mini" data-sa="mv" data-list="gridIds" data-id="${x.id}" data-d="-1">▲</button><button class="sa-mini" data-sa="mv" data-list="gridIds" data-id="${x.id}" data-d="1">▼</button>` : ''}</td>
-        <td><input type="checkbox" data-saiso="${x.id}" ${ii >= 0 ? 'checked' : ''}>${ii >= 0 ? `<button class="sa-mini" data-sa="mv" data-list="isoIds" data-id="${x.id}" data-d="-1">▲</button><button class="sa-mini" data-sa="mv" data-list="isoIds" data-id="${x.id}" data-d="1">▼</button>` : ''}</td>
-        <td><button class="sa-mini" data-sa="exp1" data-id="${x.id}" title="이 다이어그램만 SVG로">SVG</button></td></tr>`; }).join('')}
-      </tbody></table>
-      <div class="sa-export">
-        <h4>내보내기</h4>
-        <button data-sa="panel">전체 패널 미리보기</button>
-        <div class="row gap wrap"><button data-sa="svg">SVG</button><button data-sa="png">PNG</button><select data-saf="dpi">${[150, 200, 300].map((v) => `<option value="${v}" ${+s.dpi === v ? 'selected' : ''}>${v}dpi</option>`).join('')}</select></div>
-        <div class="row gap wrap"><select data-saf="paper">${['A1', 'A2', 'A3', 'A4'].map((v) => `<option ${s.paper === v ? 'selected' : ''}>${v}</option>`).join('')}</select><select data-saf="orient"><option value="landscape" ${s.orient === 'landscape' ? 'selected' : ''}>가로</option><option value="portrait" ${s.orient === 'portrait' ? 'selected' : ''}>세로</option></select><button data-sa="pdf" class="primary">PDF(벡터)</button></div>
-        <button data-sa="all">17종 SVG 모두</button>
-        <p class="sa-hint">PDF는 인쇄 창에서 ‘PDF로 저장’을 고르세요(선·글자가 벡터로 저장됩니다). PNG 크기 = 용지 × dpi.</p>
-      </div>
     </div>
   </div>`;
   }
@@ -131,6 +124,7 @@ AP.SiteStudio = (() => {
 
   /* 미리보기만 다시 그리기 */
   function drawStage() {
+    if (S.app && S.app.onState) S.app.onState();
     const p = S.app.current(), s = settings(p), ctx = S.data;
     const cv = S.el && S.el.querySelector('#saCanvas');
     if (!cv || !ctx) return;
@@ -253,6 +247,7 @@ AP.SiteStudio = (() => {
     const t = e.target;
     const tx = t.closest && t.closest('text[data-tid]');
     if (tx && S.el.querySelector('#saCanvas').contains(tx)) {
+      const g = S.el.querySelector('[data-grp="text"]'); if (g && !g.open) { g.open = true; fillTexts(); }
       const inp = S.el.querySelector(`[data-satext="${CSS.escape(tx.dataset.tid)}"]`);
       if (inp) { inp.scrollIntoView({ block: 'center' }); inp.focus(); inp.select(); }
       return;
@@ -262,7 +257,10 @@ AP.SiteStudio = (() => {
     const p = S.app.current(), s = settings(p), act = b.dataset.sa;
     const save = () => S.app.save(p);
     if (act === 'collect') return collect(p);
-    if (act === 'sel') { s.sel = b.dataset.id; if (['grid', 'iso', 'panel', 'terrain'].includes(s.type)) s.type = 'auto'; save(); return render(); }
+    if (act === 'msgx') { S.msg = ''; return render(); }
+    if (act === 'type') { s.type = b.dataset.id; save(); return render(); }
+    if (act === 'sel') { s.sel = b.dataset.id; if (['panel', 'terrain'].includes(s.type)) s.type = 'auto'; save(); return render(); }
+    if (act === 'pick') { const k = s.type === 'grid' ? 'gridIds' : 'isoIds', id = b.dataset.id, max = k === 'gridIds' ? 9 : 7; s[k] = s[k].includes(id) ? s[k].filter((x) => x !== id) : [...s[k], id].slice(0, max); s.sel = id; save(); return render(); }
     if (act === 'preset') { s.preset = b.dataset.id; const keep = { lineScale: s.theme.lineScale, fontScale: s.theme.fontScale, labels: s.theme.labels }; s.theme = { ...JSON.parse(JSON.stringify(PRESETS[s.preset].theme)), ...keep }; save(); return render(); }
     if (act === 'zoom') { const v = +b.dataset.v; const svg = S.el.querySelector('#saCanvas svg'); const cur = s.zoom || (svg ? +svg.getAttribute('width') / svg.viewBox.baseVal.width : 1); s.zoom = v === 0 ? 0 : Math.max(0.2, Math.min(4, cur * (v > 0 ? 1.25 : 0.8))); save(); return fit(); }
     if (act === 'regen') { S.data = await Dd().ctxOf(p); Dd().invalidate(p); S.data = await Dd().ctxOf(p); return render(); }
@@ -274,7 +272,6 @@ AP.SiteStudio = (() => {
     if (act === 'png') return exportPNG(p, s);
     if (act === 'pdf') return exportPDF(p, s);
     if (act === 'all') return exportAll(p, s);
-    if (act === 'exp1') { const an = A().byId(b.dataset.id); const out = R().render(S.data, { type: an.prefer === 'circle' ? 'circle' : an.prefer === 'terrain' ? 'terrain' : 'plan', ids: [an.id] }, opts(s)); return AP.Fig.save(`${(p.name || 'site').slice(0, 30)}_${String(an.no).padStart(2, '0')}.svg`, out.svg, 'image/svg+xml'); }
   }
   function onChange(e) {
     const t = e.target, p = S.app.current(), s = settings(p), save = () => S.app.save(p);
@@ -283,8 +280,6 @@ AP.SiteStudio = (() => {
     if (t.dataset.saemph != null) { if (!t.dataset.saemph) return; s.theme.emph = s.theme.emph || {}; s.theme.emph[t.dataset.saemph] = +t.value; save(); return later(drawStage, 60); }
     if (t.dataset.sacol) { const k = t.dataset.sacol; if (k === 'site') s.theme.site = t.value; else { s.theme.cat = s.theme.cat || {}; s.theme.cat[k] = t.value; } save(); return later(drawStage, 60); }
     if (t.dataset.salay) { const an = s.sel; s.hide[an] = s.hide[an] || {}; s.hide[an][t.dataset.salay] = !t.checked; save(); return drawStage(); }
-    if (t.dataset.sagrid) { const id = t.dataset.sagrid; s.gridIds = t.checked ? [...s.gridIds, id].slice(0, 9) : s.gridIds.filter((x) => x !== id); save(); return render(); }
-    if (t.dataset.saiso) { const id = t.dataset.saiso; s.isoIds = t.checked ? [...s.isoIds, id].slice(0, 7) : s.isoIds.filter((x) => x !== id); save(); return render(); }
   }
   function onInput(e) {
     const t = e.target, p = S.app.current(), s = settings(p);
@@ -325,14 +320,15 @@ AP.SiteStudio = (() => {
     if (!el.dataset.bound) {
       el.dataset.bound = '1';
       el.addEventListener('click', onClick); el.addEventListener('change', onChange); el.addEventListener('input', onInput); el.addEventListener('keydown', onKey);
+      el.addEventListener('toggle', (e) => { const d = e.target; if (!d.dataset || !d.dataset.grp) return; const p2 = S.app.current(), s2 = settings(p2); s2.open = s2.open || {}; s2.open[d.dataset.grp] = d.open; S.app.save(p2); if (d.dataset.grp === 'text' && d.open) fillTexts(); }, true);
       el.addEventListener('wheel', onWheel, { passive: false }); el.addEventListener('mousedown', onDown);
       window.addEventListener('mousemove', onMove); window.addEventListener('mouseup', onUp);
       window.addEventListener('resize', () => { if (S.el) fit(); });
     }
     render();
-    if (!raw && Dd().siteLL(p) && !S.busy) collect(p);   // 주소만 있으면 바로 자료 받기
+    return !!raw;   // 원자료가 없으면 페이지(sa-page.js)가 [자료 받기]를 바로 시작
   }
   function unmount() { S.el = null; }
 
-  return { mount, unmount, nl, settings, viewOf, _S: S };
+  return { mount, unmount, collect, nl, settings, viewOf, status: () => ({ status: S.status, busy: S.busy, ctx: S.data }), _S: S };
 })();

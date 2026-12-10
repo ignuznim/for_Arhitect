@@ -344,7 +344,7 @@ AP.SAAnalyses = (() => {
   /* ── 8. 지형 ── */
   function topography(ctx, o) {
     const E = o.E, T = terrain(ctx, E);
-    if (!T) return none(['수치 표고(공개 표고 받기 또는 3D 탭 지형)']);
+    if (!T) return none(['수치 표고(공개 표고 받기 또는 3D 모형 지형)']);
     const g = T.g, ci = o.ci || autoCI(g), idx = ci * 5;
     const C = contourSet(ctx, E, ci);
     const L = [];

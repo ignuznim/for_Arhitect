@@ -76,6 +76,7 @@
 
   /* ── 렌더 ─────────────────────────────────── */
   function render() {
+    if (state.tab === 'siteinfo' || state.tab === 'model') state.tab = 'studio';   // 대지 분석·교통 / 3D 모형은 대지 분석 한 페이지로 합침
     const p = current();
     const sel = $('#projectSelect');
     sel.innerHTML = AP.Store.projects().map((x) => `<option value="${x.id}" ${x.id === p.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('');
@@ -85,17 +86,17 @@
     $('#pageTitle').textContent = state.tab === 'report' ? '법규 검토 보고서' : nav ? nav.textContent.replace(nav.querySelector('i').textContent, '') : '';
     $('#ctx').innerHTML = contextBar(p);
     const view = $('#view');
-    const fn = { project: viewProject, site: viewSite, model: viewModel, review: viewReview, report: viewReport, schedule: viewSchedule, checklist: viewChecklist, records: viewRecords, drawings: viewDrawings, siteinfo: viewMod, studio: viewMod, parking: viewMod, program: viewMod, lawdb: viewLawDB, settings: viewSettings }[state.tab];
+    const fn = { project: viewProject, site: viewSite, review: viewReview, report: viewReport, schedule: viewSchedule, checklist: viewChecklist, records: viewRecords, drawings: viewDrawings, studio: viewMod, parking: viewMod, program: viewMod, lawdb: viewLawDB, settings: viewSettings }[state.tab];
     view.innerHTML = fn(p);
-    document.body.classList.toggle('tab-model', state.tab === 'model');
     if (state.focusAddr) {
       state.focusAddr = false;
       const ai = view.querySelector('[data-bind="site.address"]');
       if (ai) { ai.focus(); ai.setSelectionRange(ai.value.length, ai.value.length); }
     }
-    if (state.tab === 'model') mountModel(p); else if (AP.Site3D) AP.Site3D.unmount();
+    if (state.tab !== 'studio' && AP.Site3D) AP.Site3D.unmount();
     if (MODS[state.tab] && AP[MODS[state.tab]]) AP[MODS[state.tab]].mount($('#modroot'), p, modCtx);
     document.body.classList.toggle('report-mode', state.tab === 'report');
+    document.body.classList.toggle('tab-wide', state.tab === 'studio');
   }
 
   /* 프로젝트 핵심 정보 (모든 화면 상단) */
@@ -109,24 +110,19 @@
   }
 
   /* 대지 분석 · 주차 계획 · 평면 구성 — 각 모듈이 #modroot 안을 직접 그리고 이벤트를 처리 */
-  const MODS = { siteinfo: 'SiteInfo', studio: 'SiteStudio', parking: 'Parking', program: 'Program' };
+  const MODS = { studio: 'SitePage', parking: 'Parking', program: 'Program' };
   function viewMod() { return '<div id="modroot" class="modroot"></div>'; }
   const modCtx0 = { current: () => current(), save: (p) => save(p), toast: (m) => toast(m), render: () => render(), caps: () => state.caps || {} };
   AP.SiteGeo.bind(modCtx0);
-  const modCtx = { current: () => current(), save: (p) => save(p), toast: (m) => toast(m), openSheet: (h) => openSheet(h), render: () => render() };
+  const modCtx = { current: () => current(), save: (p) => save(p), toast: (m) => toast(m), openSheet: (h) => openSheet(h), render: () => render(), go: (tab) => { state.tab = tab; render(); window.scrollTo(0, 0); } };
 
-  /* 대지 3D 모형 (js/model/site3d.js — 처음 열 때 불러옴) */
-  function viewModel() {
-    return '<div id="m3root" class="m3"><p class="muted" style="padding:16px">3D 모형을 불러오는 중…</p></div>';
-  }
+  /* 대지 3D 모형 (js/model/site3d.js — 대지 분석 페이지에서 처음 보일 때 불러옴) */
   let modelLoading = null;
-  function mountModel(p) {
-    const go = () => { const el = $('#m3root'); if (el && state.tab === 'model') AP.Site3D.mount(el, current(), { toast }); };
-    if (AP.Site3D) return go();
-    modelLoading = modelLoading || import(new URL('js/model/site3d.js', document.baseURI).href);
-    modelLoading.then(go).catch((err) => { modelLoading = null; const el = $('#m3root'); if (el) el.innerHTML = `<p class="muted" style="padding:16px">3D 모형을 불러오지 못했습니다: ${esc(err.message)}</p>`; });
-    void p;
-  }
+  AP.loadSite3D = () => {
+    if (AP.Site3D) return Promise.resolve(AP.Site3D);
+    modelLoading = modelLoading || import(new URL('js/model/site3d.js' + ((document.querySelector('script[src*="js/app.js"]') || {}).src || '').replace(/^[^?]*/, ''), document.baseURI).href).then(() => AP.Site3D).catch((err) => { modelLoading = null; throw err; });
+    return modelLoading;
+  };
 
   /* 0. 프로젝트 · 법규 기준 */
   function viewProject(p) {
@@ -739,7 +735,7 @@
         ${metaIn('mainUse', '주용도', usesAuto || '예: 제2종 근린생활시설')}
         <label class="fld"><span>건축면적(계획)</span><input type="number" step="any" data-bind="dwg.meta.ba" value="${esc(m.ba)}" placeholder="${esc(p.plan.buildingArea || '')}"><em>㎡</em></label>
       </div>
-      <p class="small muted">표제란과 건축개요 시트에 들어갑니다. 건축면적은 비우면 3D 탭 [법규 검토에 반영] 값을 씁니다.</p>
+      <p class="small muted">표제란과 건축개요 시트에 들어갑니다. 건축면적은 비우면 3D 모형 [법규 검토에 반영] 값을 씁니다.</p>
       <div class="row gap"><button data-act="dwg-print-ov">건축개요 시트 인쇄 (A3)</button><button data-act="dwg-print-list" ${d.sheets.length ? '' : 'disabled'}>도면 목록표 인쇄 (A3)</button></div>
     </section>
 

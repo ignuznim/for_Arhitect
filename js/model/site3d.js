@@ -202,7 +202,14 @@ function resize() {
 }
 
 let saveT;
-function persist() { clearTimeout(saveT); saveT = setTimeout(() => AP.Store.saveProject(S.p), 500); }
+/* 같은 페이지의 다른 모듈(다이어그램·교통)이 고친 내용을 덮지 않도록, 저장된 프로젝트에 이 모듈 몫(model, 필요하면 plan)만 얹어 저장 */
+function saveP(withPlan) {
+  const cur = AP.Store.getProject(S.p.id);
+  if (!cur) return AP.Store.saveProject(S.p);
+  cur.model = S.p.model; if (withPlan) cur.plan = S.p.plan;
+  AP.Store.saveProject(cur);
+}
+function persist() { clearTimeout(saveT); saveT = setTimeout(() => saveP(), 500); }
 
 /* ── 모형 만들기 ───────────────────────────────── */
 function clear() {
@@ -699,7 +706,7 @@ async function openDXF(files) {
       if (/\.zip$/i.test(f.name)) {
         const inner = await M3.unzip(buf);
         if (!inner.length) throw new Error(`${f.name}: ZIP 안에 DXF가 없습니다.`);
-        docs.push(...inner);
+        docs.push(...inner.map((d) => ({ ...d, from: f.name })));
       } else docs.push({ name: f.name, data: buf });
     }
     const raw = S.raw || {};
@@ -734,13 +741,22 @@ async function openDXF(files) {
       parsed.ents = parsed.ents.filter((e) => { for (let i = 0; i < e.p.length; i += 3) if (Math.abs(e.p[i] - cx) < K && Math.abs(e.p[i + 1] - cy) < K) return true; return false; });
       if (!parsed.ents.length) { S.warn = `${f.name}: 대상지 1.5km 안에 요소가 없어 건너뛰었습니다.`; continue; }
       const layers = {}; for (const e of parsed.ents) layers[e.l] = (layers[e.l] || 0) + 1;
+      // 이 도면이 덮는 1:5,000 도엽(범위 모서리를 20m 안쪽으로 줄여 경계에 걸친 이웃 도엽은 빼고 계산)
+      const sheets = new Set();
+      try {
+        const a = AP.Proj.inverse(x0 + 20, y0 + 20, m.crs), b = AP.Proj.inverse(x1 - 20, y1 - 20, m.crs);
+        if (b[0] > a[0] && b[1] > a[1] && b[0] - a[0] < 0.2 && b[1] - a[1] < 0.2) {
+          for (let lat = a[1]; lat <= b[1] + 1e-9; lat += 0.0125) for (let lon = a[0]; lon <= b[0] + 1e-9; lon += 0.0125) sheets.add(M3.sheet5000(Math.min(lon, b[0]), Math.min(lat, b[1])));
+          for (const [lo, la] of [[a[0], a[1]], [a[0], b[1]], [b[0], a[1]], [b[0], b[1]]]) sheets.add(M3.sheet5000(lo, la));
+        }
+      } catch (e) { /* 좌표 변환 실패: 이름으로만 대조 */ }
       raw.dxf = raw.dxf.filter((d) => d.name !== f.name);
-      raw.dxf.push({ name: f.name, layers, ents: parsed.ents });
+      raw.dxf.push({ name: f.name, from: f.from || '', sheets: [...sheets], layers, ents: parsed.ents });
     }
     raw.crs = m.crs;
     S.raw = raw;
     await M3.store(p.id, raw);
-    AP.Store.saveProject(p);
+    saveP();
     S.msg = `수치지형도 ${docs.length}개를 불러왔습니다.`;
     S.busy = false;
     rebuild(true);
@@ -1159,7 +1175,7 @@ function panel() {
   const ll = (raw && raw.lonlat) || siteLL(p);
   const key = !!AP.VWorld.key();
 
-  const sec = (id, title, meta, body) => `<details class="m3-sec" data-sec="${id}" ${m.fold[id] ? '' : 'open'}>
+  const sec = (id, title, meta, body) => `<details class="m3-sec" data-sec="${id}" ${(m.fold[id] ?? (S.ui && S.ui.embed && id === 'site')) ? '' : 'open'}>
     <summary><span>${title}</span><em>${meta || ''}</em></summary><div class="m3-sec-b">${body}</div></details>`;
   const row = (label, ctl) => `<label class="m3-f"><span>${label}</span>${ctl}</label>`;
   const sel = (k, opts, v) => `<select data-m3="${k}">${opts.map(([x, n]) => `<option value="${x}" ${String(v) === String(x) ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>`;
@@ -1187,7 +1203,7 @@ function panel() {
         <button class="small" data-m3a="reload" ${S.busy ? 'disabled' : ''} title="01 대지 탭의 현재 주소 위치로 지형·주변 건물을 다시 받습니다">현재 주소로 다시 불러오기</button>
         ${raw ? '<button class="small ghost danger" data-m3a="clear">지우기</button>' : ''}
       </div>`),
-    sec('ana', '대지 분석', '', anaBody()),
+    S.ui && S.ui.embed ? '' : sec('ana', '대지 분석', '', anaBody()),
     sec('plan', '계획 매스', S.mass && S.mass.floors.length ? `지상 ${S.mass.floors.length}층 · ${fmt(S.mass.gfa, 0)}㎡` : '', planBody()),
     sec('shade', '일영 분석 (동지)', S.shadeRes ? `${S.shadeRes.from}–${S.shadeRes.to}시` : '', shadeBody()),
     sec('design', '설계 모델', raw && raw.design ? esc(raw.design.name) : '', designBody()),
@@ -1218,11 +1234,19 @@ function panel() {
       <div class="m3-seg m3-seg-full">${presets.map(([n, d]) => `<button class="small ${m.date.slice(5) === d ? 'on' : ''}" data-m3a="date" data-d="${yr}-${d}">${n}</button>`).join('')}</div>
       <p class="m3-note">시각은 모형 아래 막대에서 조절합니다.</p>`),
     sec('dxf', '정밀 지형 · 수치지형도', raw && raw.dxf && raw.dxf.length ? `${raw.dxf.length}개` : '선택', `
-      ${ll ? `<div class="m3-f m3-f-top"><span>도엽번호 1:5,000</span><div class="m3-sheets">${M3.sheetsFor(ll, +m.radius).map((c) => `<code data-m3a="copy" data-v="${c}" title="눌러서 복사">${c}</code>`).join('')}</div></div>
-        <p class="m3-note">참고용 번호입니다. 내려받기 화면의 도엽과 맞는지 확인하세요.</p>` : '<p class="m3-note">주소를 조회하면 도엽번호를 알려드립니다.</p>'}
+      ${ll ? (() => {
+        // 필요한 1:5,000 도엽과 이미 넣은 파일 대조(파일·ZIP 안 이름에 도엽번호가 들어 있으면 들어온 것으로 봄)
+        const codes = M3.sheetsFor(ll, +m.radius), names = ((raw && raw.dxf) || []).map((f) => f.name + ' ' + (f.from || '')).join(' ');
+        const have = (c) => names.includes(c) || names.includes(c.slice(0, 5) + '_' + c.slice(5)) || names.includes(c.slice(0, 5) + '-' + c.slice(5));
+        const miss = codes.filter((c) => !have(c));
+        return `<div class="m3-f m3-f-top"><span>필요한 도엽 1:5,000</span><div class="m3-sheets">${codes.map((c) => `<code class="${have(c) ? 'on' : ''}" data-m3a="copy" data-v="${c}" title="${have(c) ? '들어옴' : '아직 없음'} — 눌러서 복사">${c}${have(c) ? ' ✓' : ''}</code>`).join('')}</div></div>
+        <p class="m3-note">${raw && raw.dxf && raw.dxf.length ? (miss.length ? `${codes.length}장 중 ${codes.length - miss.length}장 들어옴 · 빠진 도엽 ${miss.join(', ')}` : `필요한 ${codes.length}장이 모두 들어왔습니다.`) : `모형 범위(반경 ${m.radius}m)를 덮는 ${codes.length}장입니다.`} 번호 체계는 국토지리정보원 1:5,000 도엽(1:50,000 도엽을 10×10으로 나눈 1′30″ 칸)입니다.</p>
+        <div class="m3-btns"><button class="small" data-m3a="copy" data-v="${(miss.length ? miss : codes).join(', ')}">${miss.length && raw && raw.dxf && raw.dxf.length ? '빠진 번호 복사' : '번호 모두 복사'}</button></div>`;
+      })() : '<p class="m3-note">주소를 조회하면 도엽번호를 알려드립니다.</p>'}
       <ol class="m3-steps">
-        <li><a href="${VW_PAGE}" target="_blank" rel="noopener">브이월드 수치지형도 내려받기 ↗</a> — 로그인 후 위 도엽의 1:5,000 DXF 신청</li>
-        <li>받은 ZIP·DXF를 모형 화면에 끌어다 놓기</li>
+        <li><a href="${VW_PAGE}" target="_blank" rel="noopener">수치지형도 내려받기 ↗</a> — 로그인 후 위 도엽번호로 검색해 1:5,000(또는 1:1,000) DXF를 받습니다.</li>
+        <li>받은 ZIP을 풀지 말고 그대로 모형 화면에 끌어다 놓습니다. 여러 장·넓은 범위 ZIP도 되고, 대상지 1.5km 밖 도엽은 저절로 건너뜁니다.</li>
+        <li>위 번호에 ✓가 붙으면 맞는 도엽이 들어온 것입니다. 등고선·표고점이 공개 표고보다 우선 쓰입니다.</li>
       </ol>
       <label class="btn small ${S.busy ? 'disabled' : ''}">파일 선택 (DXF·DWG·ZIP)<input type="file" accept=".dxf,.dwg,.zip" multiple data-m3="dxf" hidden></label>`),
     '<p class="m3-credit">표고 AWS Terrain Tiles (SRTM 등 공개 자료) · 건물·지적 브이월드</p>',
@@ -1298,7 +1322,7 @@ function onClick(e) {
       const M = S.mass; if (!M) break;
       const pp = S.p.plan;
       pp.floorsAbove = M.floors.length; pp.buildingArea = Math.round(M.ba * 100) / 100; pp.gfaAbove = Math.round(M.gfa * 100) / 100; pp.height = Math.round(M.height * 10) / 10; pp.floorHeight = M.fh;
-      AP.Store.saveProject(S.p);
+      saveP(true);
       S.msg = `계획 규모를 반영했습니다: 지상 ${M.floors.length}층 · 지상 연면적 ${fmt(M.gfa)}㎡ · 높이 ${fmt(M.height)}m`; panel(); break;
     }
     case 'copy':
@@ -1333,4 +1357,4 @@ function onClick(e) {
   }
 }
 
-AP.Site3D = { mount, unmount };
+AP.Site3D = { mount, unmount, reload: () => reload(), busy: () => !!(S && S.busy) };

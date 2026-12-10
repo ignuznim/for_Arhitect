@@ -1,8 +1,8 @@
-/* 대지 분석 · 교통 (계획설계)
+/* 대지 분석 · 교통 · 상권 · 계획 (계획설계 P1 대지 분석 페이지의 한 칸)
  *  - 대중교통(역·정류장), 도로 위계와 추정 교통량, 보행 활력(유동인구 대용 지표), 주변 시설
  *  - 기후(바람장미·기온·강수), 태양 궤적
  *  - 지구단위계획 등 도시계획 구역(브이월드) + 직접 입력한 주변 개발계획
- *  - 다이어그램 5종(SVG·PNG) + A3 대지 분석 보드
+ *  - 대지 분석 한 페이지(js/site/sa-page.js)의 '핵심 지표'와 '교통·상권·계획' 칸을 그린다(다이어그램은 대지 분석 다이어그램이 맡음)
  * 외부 자료: OpenStreetMap(Overpass), Open-Meteo 과거 기상, 브이월드. 받은 자료는 이 브라우저(IndexedDB)에만 보관.
  */
 window.AP = window.AP || {};
@@ -51,13 +51,6 @@ AP.SiteInfo = (() => {
     pop: [['서울 열린데이터광장 생활인구', 'https://data.seoul.go.kr'], ['서울시 상권분석서비스', 'https://golmok.seoul.go.kr'], ['소상공인 상권정보', 'https://sg.sbiz.or.kr']],
     plan: [['토지이음(토지이용계획·고시)', 'https://www.eum.go.kr'], ['서울 도시계획포털', 'https://urban.seoul.go.kr'], ['정비사업 정보몽땅(서울)', 'https://cleanup.seoul.go.kr']],
   };
-  const DG = [
-    { id: 'access', name: '교통 접근성' },
-    { id: 'roads', name: '도로 위계 · 동선' },
-    { id: 'land', name: '토지이용 · 개발계획' },
-    { id: 'sun', name: '태양 궤적' },
-    { id: 'wind', name: '바람 · 기후' },
-  ];
 
   /* ── 상태 ─────────────────────────────────────── */
   function settings(p) {
@@ -65,8 +58,6 @@ AP.SiteInfo = (() => {
     const s = p.si;
     s.traffic = s.traffic || []; s.pop = s.pop || []; s.devs = s.devs || [];
     s.swot = s.swot || { S: '', W: '', O: '', T: '' };
-    if (!s.dg || /^(layers|terrain|circles)$/.test(s.dg)) s.dg = 'access';
-    s.labels = s.labels !== false;
     return s;
   }
   const siteLL = (p) => (p.site.lon && p.site.lat ? [+p.site.lon, +p.site.lat] : null);
@@ -238,11 +229,11 @@ out tags geom;`;
     return { zones: out.slice(0, 60), errs };
   }
 
-  /* 3D 탭에서 받은 대지 경계·주변 건물·표고 */
+  /* 3D 모형에서 받은 대지 경계·주변 건물·표고 */
   async function from3D(p, ll, fetchDem = false) {
     let raw = null;
     try { raw = await AP.M3.load(p.id); } catch (e) { /* 없음 */ }
-    // 3D 탭에서 지형을 아직 안 불러왔으면 공개 표고(키 불필요)를 직접 받아 둔다
+    // 3D 모형에서 지형을 아직 안 불러왔으면 공개 표고(키 불필요)를 직접 받아 둔다
     if (!(raw && raw.dem && raw.dem.pts)) {
       const k = ll.map((v) => v.toFixed(5)).join(',');
       if (S.demCache && S.demCache.k === k) raw = { ...(raw || {}), dem: S.demCache.dem };
@@ -408,216 +399,16 @@ out tags geom;`;
     return L;
   }
 
-  /* ── 다이어그램 ──────────────────────────────── */
-  const RED = '#c0392b', INK = '#23272d';
-  function frame(H, body, opt = {}) {
-    const u = H / 400;
-    const legend = (opt.legend || []).map(([kind, color, label], i) => {
-      const y = H - 18 * u - i * 17 * u, x = -H + 14 * u;
-      const sw = kind === 'line' ? `<line x1="${x}" y1="${y}" x2="${x + 18 * u}" y2="${y}" stroke="${color}" stroke-width="${3.4 * u}"/>`
-        : kind === 'dash' ? `<line x1="${x}" y1="${y}" x2="${x + 18 * u}" y2="${y}" stroke="${color}" stroke-width="${2 * u}" stroke-dasharray="${4 * u} ${3 * u}"/>`
-          : kind === 'dot' ? `<circle cx="${x + 9 * u}" cy="${y}" r="${4 * u}" fill="${color}" stroke="#fff" stroke-width="${u}"/>`
-            : `<rect x="${x}" y="${y - 5 * u}" width="${18 * u}" height="${10 * u}" fill="${color}" stroke="#888" stroke-width="${0.5 * u}"/>`;
-      return `${sw}<text x="${x + 24 * u}" y="${y + 4 * u}" font-size="${11 * u}" fill="${INK}">${esc(label)}</text>`;
-    }).join('');
-    const lh = (opt.legend || []).length;
-    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${-H} ${-H} ${2 * H} ${2 * H}" font-family="Pretendard, 'Noto Sans KR', sans-serif" class="si-svg">
-      ${F.defs('si')}<rect x="${-H}" y="${-H}" width="${2 * H}" height="${2 * H}" fill="#fbfbfa"/>
-      ${body}
-      ${lh ? `<rect x="${-H + 6 * u}" y="${H - 30 * u - (lh - 1) * 17 * u}" width="${150 * u}" height="${(lh - 1) * 17 * u + 26 * u}" fill="#fff" opacity=".88" stroke="#d0d3d6" stroke-width="${0.6 * u}"/>${legend}` : ''}
-      ${opt.title ? `<text x="${-H + 12 * u}" y="${-H + 24 * u}" font-size="${16 * u}" font-weight="700" fill="${INK}">${esc(opt.title)}</text>` : ''}
-      ${opt.sub ? `<text x="${-H + 12 * u}" y="${-H + 41 * u}" font-size="${10.5 * u}" fill="#5b6168">${esc(opt.sub)}</text>` : ''}
-      ${opt.geo !== false ? F.north(H - 30 * u, -H + 34 * u, 26 * u) + F.scaleBar(H - 20 * u - F.niceLen(H * 0.6), H - 22 * u, H * 0.6, 1, 9 * u) : ''}
-    </svg>`;
-  }
-  const P = F.path;
-  const lbl = (x, y, t, u, o = {}) => `<text x="${x.toFixed(1)}" y="${(-y).toFixed(1)}" font-size="${(o.fs || 10) * u}" ${o.anchor ? `text-anchor="${o.anchor}"` : ''} ${o.bold ? 'font-weight="700"' : ''} fill="${o.color || INK}" paint-order="stroke" stroke="#fff" stroke-width="${2.6 * u}" stroke-linejoin="round">${esc(t)}</text>`;
-  const siteShape = (A, u) => `<path d="${P(A.site.ring)}" fill="${RED}" fill-opacity=".18" stroke="${RED}" stroke-width="${2.2 * u}" ${A.site.virtual ? `stroke-dasharray="${5 * u} ${3 * u}"` : ''}/>`;
-  const roadsThin = (osm, u, keepTo) => osm.roads.filter((r) => !keepTo || r._d < keepTo).map((r) => `<path d="${P(r.pts, false)}" fill="none" stroke="#c6c9cd" stroke-width="${Math.max(0.6 * u, Math.min(r.width, 30) * (ROAD[r.hw].rank <= 4 ? 0.9 : 0.6))}" stroke-linecap="round"/>`).join('');
-  const arrow = (a, b, color, u, dash) => `<line x1="${a[0].toFixed(1)}" y1="${(-a[1]).toFixed(1)}" x2="${b[0].toFixed(1)}" y2="${(-b[1]).toFixed(1)}" stroke="${color}" stroke-width="${3 * u}" marker-end="url(#si-ar)" ${dash ? `stroke-dasharray="${5 * u} ${3 * u}"` : ''}/>`;
-  const extend = (a, b, k) => [b[0] + (b[0] - a[0]) / (F.dist(a, b) || 1) * k, b[1] + (b[1] - a[1]) / (F.dist(a, b) || 1) * k];
-
-  function dgAccess(p, A, labels) {
-    const osm = S.data.osm, H = 1150, u = H / 400;
-    let b = '';
-    for (const [r, t] of [[1000, '1km · 도보 16분'], [500, '500m · 도보 8분'], [250, '250m · 도보 4분']])
-      b += `<circle cx="${A.cen[0]}" cy="${-A.cen[1]}" r="${r}" fill="${r === 250 ? '#c0392b0d' : 'none'}" stroke="#8a9097" stroke-width="${0.9 * u}" stroke-dasharray="${6 * u} ${4 * u}"/>` + lbl(A.cen[0] + r * 0.71, A.cen[1] + r * 0.71 + 6 * u, t, u, { fs: 9.5, color: '#5b6168' });
-    b += roadsThin(osm, u);
-    b += osm.parks.map((k) => `<path d="${P(k.ring)}" fill="#d7e8cc" stroke="none"/>`).join('');
-    b += siteShape(A, u);
-    if (A.st) b += `<line x1="${A.cen[0]}" y1="${-A.cen[1]}" x2="${A.st.p[0]}" y2="${-A.st.p[1]}" stroke="${RED}" stroke-width="${1.6 * u}" stroke-dasharray="${3 * u} ${3 * u}"/>`
-      + lbl((A.cen[0] + A.st.p[0]) / 2, (A.cen[1] + A.st.p[1]) / 2, `${fmt(A.st.d, 0)}m · 약 ${walkMin(A.st.d)}분`, u, { fs: 10, bold: true, color: RED });
-    b += A.stops.filter((s) => s.d < 1100).map((s, i) => `<circle cx="${s.p[0]}" cy="${-s.p[1]}" r="${5 * u}" fill="#1f4e79" stroke="#fff" stroke-width="${1.2 * u}"/>` + (labels && i < 6 ? lbl(s.p[0] + 7 * u, s.p[1] - 3 * u, s.name, u, { fs: 8.5, color: '#1f4e79' }) : '')).join('');
-    b += (osm.entrances || []).map((e) => `<rect x="${e.p[0] - 2.5 * u}" y="${-e.p[1] - 2.5 * u}" width="${5 * u}" height="${5 * u}" fill="#fff" stroke="${INK}" stroke-width="${u}"/>`).join('');
-    b += A.stations.filter((s) => s.d < 1500).map((s) => `<rect x="${s.p[0] - 8 * u}" y="${-s.p[1] - 8 * u}" width="${16 * u}" height="${16 * u}" fill="${INK}"/><text x="${s.p[0]}" y="${-s.p[1] + 4 * u}" font-size="${10 * u}" text-anchor="middle" fill="#fff" font-weight="700">${s.kind === '철도' ? 'R' : 'M'}</text>` + lbl(s.p[0] + 12 * u, s.p[1] + 2 * u, `${s.name}${/역$/.test(s.name) ? '' : '역'}${s.line ? ` (${s.line})` : ''}`, u, { fs: 11, bold: true })).join('');
-    return frame(H, b, { title: '교통 접근성', sub: `가장 가까운 역 ${A.st ? `${A.st.name} ${fmt(A.st.d, 0)}m` : '없음'} · 500m 내 버스 정류장 ${A.stops500}곳 · 도보 시간은 직선거리×1.3, 분당 80m`,
-      legend: [['rect', '#f3d7d3', '대상지'], ['dot', '#1f4e79', '버스 정류장'], ['rect', INK, '철도·지하철역'], ['dash', '#8a9097', '도보권(250·500·1000m)']] });
-  }
-
-  function dgRoads(p, A, labels) {
-    const osm = S.data.osm, H = 320, u = H / 400;
-    let b = '';
-    b += (S.data.d3 ? S.data.d3.buildings : []).map((x) => `<path d="${P(x.ring)}" fill="#e7e8ea" stroke="#d2d4d7" stroke-width="${0.4 * u}"/>`).join('');
-    const rs = osm.roads.filter((r) => r._d < 420).sort((a, b2) => ROAD[b2.hw].rank - ROAD[a.hw].rank);
-    b += rs.map((r) => `<path d="${P(r.pts, false)}" fill="none" stroke="${ROAD[r.hw].color}" stroke-opacity="${r.hw === 'pedestrian' ? 0.5 : 0.85}" stroke-width="${Math.min(r.width, 40)}" stroke-linecap="butt" stroke-linejoin="round"/>`).join('');
-    b += rs.filter((r) => r.oneway).map((r) => { const i = Math.floor(r.pts.length / 2); const a = r.pts[Math.max(0, i - 1)], c = r.pts[Math.min(r.pts.length - 1, i)]; return a !== c ? `<line x1="${a[0]}" y1="${-a[1]}" x2="${c[0]}" y2="${-c[1]}" stroke="#fff" stroke-width="${1.4 * u}" marker-end="url(#si-ar)"/>` : ''; }).join('');
-    b += siteShape(A, u);
-    // 소음 노출 면
-    for (const r of A.front.filter((x) => ROAD[x.hw].rank <= 4)) {
-      const m = [(r.q[0] + A.cen[0]) / 2, (r.q[1] + A.cen[1]) / 2];
-      b += `<circle cx="${m[0]}" cy="${-m[1]}" r="${Math.max(12, r.width) * 0.9}" fill="url(#si-hatch2)" stroke="${RED}" stroke-width="${0.8 * u}" stroke-dasharray="${2 * u} ${2 * u}"/>` + lbl(m[0], m[1] - 3, '소음·매연', u, { fs: 9, color: RED, anchor: 'middle' });
-    }
-    if (A.veh) b += arrow(extend(A.veh.to, A.veh.from, 10), extend(A.veh.from, A.veh.to, 6), INK, u) + lbl(A.veh.from[0], A.veh.from[1] + 10, '차량 출입(권장)', u, { fs: 10, bold: true, anchor: 'middle' });
-    if (A.ped) { const from = extend(A.ped.target.p, A.ped.to, -34); b += arrow(from, extend(from, A.ped.to, 4), RED, u, true) + lbl(from[0], from[1] + 7, `보행 주출입 (${A.ped.target.name} 방향)`, u, { fs: 9.5, bold: true, color: RED, anchor: 'middle' }); }
-    if (labels) {
-      const done = new Set();
-      for (const r of rs.filter((x) => x._d < 260 && ROAD[x.hw].rank <= 7 && x.pts.length > 1)) {
-        const k = r.name || r.hw; if (done.has(k)) continue; done.add(k);
-        const q = r._q || r.pts[0];
-        b += lbl(q[0], q[1] + r.width / 2 + 4, `${r.name ? r.name + ' · ' : ''}${ROAD[r.hw].name} 약 ${fmt(r.width, 0)}m`, u, { fs: 9, anchor: 'middle', color: '#3d4148' });
-      }
-    }
-    const used = [...new Set(rs.map((r) => r.hw))].sort((a, c) => ROAD[a].rank - ROAD[c].rank).slice(0, 5);
-    return frame(H, b, { title: '도로 위계 · 차량 동선', sub: `접도 ${A.front.length}면 · 선 두께는 추정 도로 폭(차로 수×3.25m+보도) · 교통량은 위계 기반 추정`,
-      legend: [...used.map((h) => ['line', ROAD[h].color, `${ROAD[h].name} (${ROAD[h].grade})`]), ['dash', RED, '보행 주출입'], ['line', INK, '차량 출입(권장)']].slice(0, 7) });
-  }
-
-  const USE3D = () => Object.fromEntries((AP.M3.USES || []).map((x) => [x.id, x]));
-  function dgLand(p, A, labels) {
-    const osm = S.data.osm, H = 420, u = H / 400, U = USE3D();
-    let b = '';
-    b += osm.landuse.map((l) => `<path d="${P(l.ring)}" fill="${LANDUSE[l.kind][1]}" stroke="none"/>`).join('');
-    b += osm.parks.map((k) => `<path d="${P(k.ring)}" fill="#cfe3c2" stroke="#9fbf8f" stroke-width="${0.5 * u}"/>`).join('');
-    b += osm.water.map((w) => (w.area ? `<path d="${P(w.pts)}" fill="#bcd4ea"/>` : `<path d="${P(w.pts, false)}" fill="none" stroke="#8fb3d6" stroke-width="${4 * u}"/>`)).join('');
-    b += roadsThin(osm, u, 450);
-    const bl = S.data.d3 ? S.data.d3.buildings : [];
-    b += bl.map((x) => `<path d="${P(x.ring)}" fill="${(U[x.use] || U.none || { color: '#ccc' }).color}" stroke="#8d9198" stroke-width="${0.4 * u}"/>`).join('');
-    b += A.zones.map((z) => `<path d="${P(z.ring)}" fill="url(#si-hatch)" fill-opacity=".5" stroke="#1f4e79" stroke-width="${1.6 * u}" stroke-dasharray="${7 * u} ${3 * u}"/>`).join('');
-    if (labels) b += A.zones.slice(0, 6).map((z) => { const c = F.centroid(z.ring); return lbl(c[0], c[1], `${z.kind}: ${z.name}`, u, { fs: 9, color: '#1f4e79', anchor: 'middle', bold: true }); }).join('');
-    const catCol = { food: '#d35400', retail: '#8e44ad', svc: '#16a085', edu: '#2c6fbb', med: '#c0392b', etc: '#7f8c8d' };
-    b += A.pois.filter((x) => x.d < 420).map((x) => `<circle cx="${x.p[0]}" cy="${-x.p[1]}" r="${2.6 * u}" fill="${catCol[x.cat]}" opacity=".85"/>`).join('');
-    // 직접 입력한 개발계획(방향·거리)
-    for (const d of A.devs.filter((x) => x.name && AP.num(x.dist) != null)) {
-      const r = Math.min(AP.num(d.dist), 400), ang = ({ 북: 0, 북동: 45, 동: 90, 남동: 135, 남: 180, 남서: 225, 서: 270, 북서: 315 }[d.dir] ?? 45) * Math.PI / 180;
-      const q = [Math.sin(ang) * r, Math.cos(ang) * r];
-      b += `<circle cx="${q[0]}" cy="${-q[1]}" r="${16 * u}" fill="#1f4e7922" stroke="#1f4e79" stroke-width="${1.4 * u}"/>` + lbl(q[0], q[1] - 26 * u, d.name, u, { fs: 9.5, anchor: 'middle', bold: true, color: '#1f4e79' });
-    }
-    b += siteShape(A, u);
-    const lu = [...new Set(osm.landuse.map((l) => LANDUSE[l.kind][0]))].map((n) => ['rect', Object.values(LANDUSE).find((v) => v[0] === n)[1], n]);
-    const bu = [...new Set(bl.map((x) => x.use))].filter((k) => U[k]).slice(0, 4).map((k) => ['rect', U[k].color, `건물: ${U[k].name}`]);
-    return frame(H, b, { title: '토지이용 · 개발계획', sub: `건물 용도는 3D 탭의 브이월드 자료 · 빗금은 도시계획 구역 · 점은 생활 시설(400m 내 ${A.poi400.length}곳)`,
-      legend: [...lu.slice(0, 3), ...bu, ['rect', 'url(#si-hatch)', '도시계획 구역'], ['rect', '#f3d7d3', '대상지']].slice(0, 8) });
-  }
-
-  function dgSun(p, A) {
-    const ll = siteLL(p), Y = new Date().getFullYear(), R = 160, H = 200, u = H / 400;
-    let b = '';
-    for (const alt of [0, 15, 30, 45, 60, 75]) b += `<circle r="${R * (90 - alt) / 90}" fill="none" stroke="${alt ? '#d5d8dc' : '#8a9097'}" stroke-width="${(alt ? 0.6 : 1.2) * u}"/>` + (alt ? `<text x="${2 * u}" y="${-(R * (90 - alt) / 90) - 1.5 * u}" font-size="${8 * u}" fill="#8a9097">${alt}°</text>` : '');
-    for (let az = 0; az < 360; az += 30) { const a = az * Math.PI / 180; b += `<line x1="0" y1="0" x2="${Math.sin(a) * R}" y2="${-Math.cos(a) * R}" stroke="#e1e3e6" stroke-width="${0.5 * u}"/><text x="${Math.sin(a) * (R + 10 * u)}" y="${-Math.cos(a) * (R + 10 * u) + 3 * u}" font-size="${(az % 90 ? 8 : 11) * u}" text-anchor="middle" fill="${az % 90 ? '#8a9097' : INK}" font-weight="${az % 90 ? 400 : 700}">${az % 90 ? az + '°' : ['N', 'E', 'S', 'W'][az / 90]}</text>`; }
-    // 대상지 윤곽(축소)
-    const ext = Math.max(...A.site.ring.map((q) => Math.max(Math.abs(q[0] - A.cen[0]), Math.abs(q[1] - A.cen[1])))) || 1;
-    b += `<path d="${P(A.site.ring.map((q) => [(q[0] - A.cen[0]) / ext * 22, (q[1] - A.cen[1]) / ext * 22]))}" fill="${RED}" fill-opacity=".14" stroke="${RED}" stroke-width="${u}"/>`;
-    const days = [[`${Y}-12-22`, '동지', '#1f4e79'], [`${Y}-03-20`, '춘·추분', '#8a7a2c'], [`${Y}-06-21`, '하지', RED]];
-    const rows = [];
-    if (ll) for (const [dt, nm, col] of days) {
-      const pts = [], ticks = []; let rise = null, set = null, noon = { altitude: -90 };
-      for (let h = 4; h <= 20.001; h += 0.25) {
-        const s = AP.M3.sun(dt, h, ll[1], ll[0]);
-        if (s.altitude > 0) { const r = R * (90 - s.altitude) / 90, a = s.azimuth * Math.PI / 180; pts.push([Math.sin(a) * r, Math.cos(a) * r]); if (rise == null) rise = h; set = h; if (Number.isInteger(h)) ticks.push([Math.sin(a) * r, Math.cos(a) * r, h]); if (s.altitude > noon.altitude) noon = s; }
-      }
-      b += `<path d="${P(pts, false)}" fill="none" stroke="${col}" stroke-width="${2.2 * u}"/>` + ticks.map(([x, y, h]) => `<circle cx="${x}" cy="${-y}" r="${2.2 * u}" fill="${col}"/>${h % 2 === 0 ? `<text x="${x}" y="${-y - 4 * u}" font-size="${7.5 * u}" text-anchor="middle" fill="${col}">${h}시</text>` : ''}`).join('');
-      const hm = (h) => `${Math.floor(h)}:${String(Math.round((h % 1) * 60)).padStart(2, '0')}`;
-      rows.push([nm, col, rise != null ? `${hm(rise)}~${hm(set)} · 남중 ${fmt(noon.altitude, 1)}°` : '-']);
-    }
-    b += rows.map(([nm, col, t], i) => `<rect x="${-H + 12 * u}" y="${H - 64 * u + i * 16 * u}" width="${14 * u}" height="${4 * u}" fill="${col}"/><text x="${-H + 30 * u}" y="${H - 60 * u + i * 16 * u + 2 * u}" font-size="${10 * u}" fill="${INK}"><tspan font-weight="700">${nm}</tspan> ${esc(t)}</text>`).join('');
-    return frame(H, b, { title: '태양 궤적도', sub: ll ? `위도 ${ll[1].toFixed(3)}° · 경도 ${ll[0].toFixed(3)}° · 지방 표준시(KST) · 원 안쪽일수록 고도가 높음` : '위치(01 대지 주소 검색)가 필요합니다', geo: false });
-  }
-
-  function dgWind(p, A) {
-    const cl = S.data.clim;
-    const W = 640, Hh = 340;
-    if (!cl) return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${Hh}"><text x="20" y="40" font-size="14">기후 자료가 없습니다.</text></svg>`;
-    const rose = cl.rose.all, R = 112, cx = 160, cy = 178;
-    const maxF = Math.max(...rose.map((s) => s.reduce((a, c) => a + c, 0)), 1);
-    const sc = R / Math.ceil(maxF / 2) / 2;
-    const COL = ['#c9d6e3', '#8fb0cf', '#4f7fae', '#1f4e79'];
-    let b = '';
-    for (let k = 1; k <= Math.ceil(maxF / 2); k++) b += `<circle cx="${cx}" cy="${cy}" r="${k * 2 * sc}" fill="none" stroke="#e1e3e6" stroke-width=".7"/><text x="${cx + 2}" y="${cy - k * 2 * sc - 2}" font-size="8" fill="#8a9097">${k * 2}%</text>`;
-    rose.forEach((s, i) => {
-      let r0 = 0; const a0 = (i * 22.5 - 9) * Math.PI / 180, a1 = (i * 22.5 + 9) * Math.PI / 180;
-      s.forEach((v, c) => {
-        const r1 = r0 + v * sc;
-        if (v > 0) b += `<path d="M${cx + Math.sin(a0) * r0} ${cy - Math.cos(a0) * r0}L${cx + Math.sin(a0) * r1} ${cy - Math.cos(a0) * r1}A${r1} ${r1} 0 0 1 ${cx + Math.sin(a1) * r1} ${cy - Math.cos(a1) * r1}L${cx + Math.sin(a1) * r0} ${cy - Math.cos(a1) * r0}${r0 ? `A${r0} ${r0} 0 0 0 ${cx + Math.sin(a0) * r0} ${cy - Math.cos(a0) * r0}` : ''}Z" fill="${COL[c]}" stroke="#fff" stroke-width=".5"/>`;
-        r0 = r1;
-      });
-    });
-    for (const [t, a] of [['N', 0], ['E', 90], ['S', 180], ['W', 270]]) b += `<text x="${cx + Math.sin(a * Math.PI / 180) * (R + 12)}" y="${cy - Math.cos(a * Math.PI / 180) * (R + 12) + 4}" font-size="11" font-weight="700" text-anchor="middle">${t}</text>`;
-    for (const [w, col, nm] of [[A.windW, '#1f4e79', '겨울'], [A.windS, RED, '여름']]) if (w) { const a = w.deg * Math.PI / 180; b += `<line x1="${cx + Math.sin(a) * (R + 26)}" y1="${cy - Math.cos(a) * (R + 26)}" x2="${cx + Math.sin(a) * (R - 8)}" y2="${cy - Math.cos(a) * (R - 8)}" stroke="${col}" stroke-width="2.4" marker-end="url(#si-ar)"/><text x="${cx + Math.sin(a) * (R + 34)}" y="${cy - Math.cos(a) * (R + 34) + 4}" font-size="9.5" text-anchor="middle" fill="${col}" font-weight="700">${nm}</text>`; }
-    b += ['0.5~2', '2~4', '4~6', '6+ m/s'].map((t, i) => `<rect x="${20 + i * 62}" y="${Hh - 22}" width="12" height="9" fill="${COL[i]}"/><text x="${36 + i * 62}" y="${Hh - 14}" font-size="9">${t}</text>`).join('');
-    // 월별 기온·강수
-    const gx = 330, gw = 290, gy = 70, gh = 190, ms = cl.months;
-    const tmin = Math.min(...ms.filter(Boolean).map((m) => m.tmin), 0), tmax = Math.max(...ms.filter(Boolean).map((m) => m.tmax), 30);
-    const pmax = Math.max(...ms.filter(Boolean).map((m) => m.pr), 100);
-    const ty = (t) => gy + gh - (t - tmin) / (tmax - tmin) * gh, bw = gw / 12;
-    b += `<line x1="${gx}" y1="${gy + gh}" x2="${gx + gw}" y2="${gy + gh}" stroke="#8a9097"/>`;
-    if (tmin < 0) b += `<line x1="${gx}" y1="${ty(0)}" x2="${gx + gw}" y2="${ty(0)}" stroke="#c6c9cd" stroke-dasharray="3 3"/><text x="${gx - 4}" y="${ty(0) + 3}" font-size="8" text-anchor="end" fill="#8a9097">0°</text>`;
-    ms.forEach((m, i) => { if (!m) return; const h = m.pr / pmax * gh * 0.6; b += `<rect x="${gx + i * bw + bw * 0.2}" y="${gy + gh - h}" width="${bw * 0.6}" height="${h}" fill="#cfdceb"/><text x="${gx + i * bw + bw / 2}" y="${gy + gh + 12}" font-size="8.5" text-anchor="middle">${i + 1}</text>`; });
-    const line = (k, col) => `<path d="${ms.map((m, i) => (m ? `${i && ms[i - 1] ? 'L' : 'M'}${gx + i * bw + bw / 2} ${ty(m[k])}` : '')).join('')}" fill="none" stroke="${col}" stroke-width="2"/>` + ms.map((m, i) => (m ? `<circle cx="${gx + i * bw + bw / 2}" cy="${ty(m[k])}" r="2.2" fill="${col}"/>` : '')).join('');
-    b += line('tmax', RED) + line('tmin', '#1f4e79');
-    b += `<text x="${gx + gw}" y="${ty(tmax) - 4}" font-size="8.5" text-anchor="end" fill="${RED}">최고 ${fmt(tmax, 1)}°</text><text x="${gx + 2}" y="${ty(tmin) - 6}" font-size="8.5" fill="#1f4e79">최저 ${fmt(tmin, 1)}°</text>`;
-    b += `<text x="${gx}" y="${gy - 10}" font-size="11" font-weight="700">월평균 기온 · 월 강수량</text><rect x="${gx + 150}" y="${gy - 19}" width="10" height="9" fill="#cfdceb"/><text x="${gx + 164}" y="${gy - 11}" font-size="9">강수(최대 ${fmt(pmax, 0)}mm)</text>`;
-    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${Hh}" font-family="Pretendard, 'Noto Sans KR', sans-serif" class="si-svg">${F.defs('si')}<rect width="${W}" height="${Hh}" fill="#fbfbfa"/>
-      <text x="16" y="26" font-size="16" font-weight="700">바람 · 기후 (${cl.year}년)</text>
-      <text x="16" y="43" font-size="10.5" fill="#5b6168">바람장미: 연간 풍향 빈도(풍속 구간별) · 무풍 ${fmt(cl.calm.all, 1)}% · 평균 풍속 ${fmt(cl.mean, 1)}m/s · 화살표는 계절 주풍(불어오는 방향)</text>
-      ${b}</svg>`;
-  }
-
-  function diagram(p, id, A, labels = true) {
-    if (id === 'sun') return dgSun(p, A);
-    if (id === 'wind') return dgWind(p, A);
-    if (!S.data || !S.data.osm) return '';
-    return { access: dgAccess, roads: dgRoads, land: dgLand }[id](p, A, labels);
-  }
-
   /* ── 화면 ─────────────────────────────────────── */
   const stat = (k, v, sub) => `<div class="stat"><span>${k}</span><b>${v}</b>${sub ? `<small>${sub}</small>` : ''}</div>`;
   const links = (arr) => arr.map(([t, u]) => `<a href="${u}" target="_blank" rel="noopener">${esc(t)} ↗</a>`).join('');
-  const srcBadge = (id, label, at, n) => {
-    const b = S.busy[id], e = S.err[id];
-    return `<div class="si-src ${b ? 'busy' : e ? 'err' : at ? 'ok' : ''}"><b>${label}</b><span>${b ? '불러오는 중…' : e ? esc(e) : at ? `${esc(at.slice(0, 10))}${n != null ? ` · ${n}` : ''}` : '아직 없음'}</span></div>`;
-  };
 
-  function html(p) {
-    const si = settings(p), ll = siteLL(p), D = S.data || {};
-    if (!ll) return `<section class="card"><h2>대지 분석 · 교통</h2><p class="muted">대지 위치가 없습니다. <b>01 대지 · 관련 법규</b>에서 주소를 검색해 선택하면 주변 교통·도로·시설·기후·도시계획 정보를 불러옵니다.</p><button data-tab-go="site">01 대지로 이동</button></section>`;
-    const stale = D.ll && moved(D.ll, ll);
-    const A = analyze(p);
-    const osm = D.osm;
-    const dgId = si.dg;
-    const svg = diagram(p, dgId, A, si.labels);
-    const sug = suggest(p, A);
-    const tr = (cells) => `<tr>${cells.map((c) => `<td>${c}</td>`).join('')}</tr>`;
-    const rowIn = (list, r, k, ph = '', type = 'text', cls = '') => `<input class="${cls}" type="${type}" data-sil="${list}" data-id="${r.id}" data-k="${k}" value="${esc(r[k] ?? '')}" placeholder="${esc(ph)}">`;
-    const selIn = (list, r, k, arr) => `<select data-sil="${list}" data-id="${r.id}" data-k="${k}"><option value=""></option>${arr.map((x) => `<option ${r[k] === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>`;
-    return `
-    <section class="card">
-      <div class="row gap wrap si-head">
-        <div class="grow"><h2>대지 분석 · 교통</h2>
-          <p class="muted small">${esc(p.site.address || '')} · ${ll[1].toFixed(5)}, ${ll[0].toFixed(5)} · 반경 1km(교통) / 450m(도로) / 500m(시설)</p></div>
-        <button class="primary" data-si="load" ${Object.values(S.busy).some(Boolean) ? 'disabled' : ''}>${D.at ? '다시 불러오기' : '주변 정보 불러오기'}</button>
-      </div>
-      ${stale ? '<p class="warn-line">대지 위치가 바뀌었습니다. [다시 불러오기]를 누르세요.</p>' : ''}
-      <div class="si-srcs">
-        ${srcBadge('osm', '교통·도로·시설 (OpenStreetMap)', D.osmAt, osm ? `역 ${osm.stations.length} · 정류장 ${osm.stops.length} · 도로 ${osm.roads.length} · 시설 ${osm.pois.length}` : null)}
-        ${srcBadge('clim', '기후 (Open-Meteo 과거 기상)', D.climAt, D.clim ? `${D.clim.year}년` : null)}
-        ${srcBadge('plans', '도시계획 구역 (브이월드)', D.plansAt, D.plans ? `${D.plans.zones.length}건` : null)}
-        ${srcBadge('d3', '대지 경계·건물·표고 (3D 탭)', D.d3 ? (D.at || '') : '', D.d3 ? `${D.d3.site ? '지적 경계' : '가상 경계'} · 건물 ${D.d3.buildings.length}` : null)}
-      </div>
-    </section>
-
-    ${osm || D.clim ? `<section class="card">
-      <h3>핵심 지표</h3>
-      <div class="ck-summary si-stats">
+  function statsHtml(p) {
+    const ll = siteLL(p), D = S.data || {};
+    if (!ll) return '';
+    const A = analyze(p), osm = D.osm;
+    if (!osm && !D.clim && !A.slope) return '';
+    return `<div class="ck-summary si-stats">
         ${osm ? stat('가장 가까운 역', A.st ? `${esc(A.st.name)}` : '없음', A.st ? `${fmt(A.st.d, 0)}m · 도보 ${walkMin(A.st.d)}분 · ${esc(A.tod)}` : '1.5km 내') : ''}
         ${osm ? stat('버스 정류장', `${A.stops500}곳`, `500m 내 · 300m 내 ${A.stops300}곳${A.stop ? ` · 최근접 ${fmt(A.stop.d, 0)}m` : ''}`) : ''}
         ${osm ? stat('접도 도로', A.front.length ? `${A.front.length}면` : '확인 안 됨', A.front.map((r) => `${r.side} ${ROAD[r.hw].name} ${fmt(r.width, 0)}m`).join(' · ')) : ''}
@@ -626,25 +417,18 @@ out tags geom;`;
         ${stat('도시계획 구역', A.inZones.length ? `${A.inZones.length}건 포함` : D.plans ? '포함 없음' : '-', A.inZones.map((z) => esc(z.kind)).join(', ') || (D.plans ? `800m 내 ${A.zones.length}건` : '브이월드 키 필요'))}
         ${D.clim ? stat('주풍향', `${A.windW ? A.windW.name : '-'} / ${A.windS ? A.windS.name : '-'}`, '겨울 / 여름') : ''}
         ${A.slope ? stat('대지 경사', `${fmt(A.slope.pct, 1)}%`, `${F.dir8(A.slope.down)}쪽으로 낮아짐 · 표고 ${fmt(A.slope.min, 0)}~${fmt(A.slope.max, 0)}m`) : ''}
-      </div>
-    </section>` : ''}
+      </div>`;
+  }
 
-    <section class="card">
-      <div class="row gap wrap"><h3 class="grow">대지 분석 다이어그램</h3>
-        <div class="seg">${DG.map((g) => `<button class="${dgId === g.id ? 'on' : ''}" data-si="dg" data-id="${g.id}">${g.name}</button>`).join('')}</div>
-      </div>
-      <p class="small muted">공모전 패널 수준의 대지 분석 다이어그램(17종, 분해 등각·원형·지형)은 <a href="#" onclick="document.querySelector('#tabs [data-tab=studio]').click();return false">P1 대지 분석 다이어그램</a> 탭에서 만듭니다.</p>
-      <div class="si-fig">${svg || '<p class="muted">먼저 [주변 정보 불러오기]를 누르세요.</p>'}</div>
-      <div class="row gap wrap">
-        <label class="chk"><input type="checkbox" data-sif="labels" ${si.labels ? 'checked' : ''}> 이름 표시</label>
-        <span class="grow"></span>
-        <button data-si="svg" ${svg ? '' : 'disabled'}>SVG</button>
-        <button data-si="png" ${svg ? '' : 'disabled'}>PNG</button>
-        <button class="primary" data-si="board" ${osm ? '' : 'disabled'}>대지 분석 보드 인쇄 (A3)</button>
-      </div>
-      <p class="small muted">SVG는 일러스트레이터·인디자인에서 바로 편집할 수 있습니다. 다이어그램은 OpenStreetMap 기준이라 현황과 다를 수 있으니 현장 조사로 확인하세요.</p>
-    </section>
-
+  /* 교통 · 상권 · 계획 · SWOT */
+  function html(p) {
+    const si = settings(p), ll = siteLL(p), D = S.data || {};
+    if (!ll) return '<p class="muted">대지 위치가 없습니다. <b>01 대지 · 관련 법규</b>에서 주소를 검색해 선택하면 주변 교통·도로·시설·도시계획 정보를 불러옵니다.</p>';
+    const A = analyze(p), osm = D.osm, sug = suggest(p, A);
+    const tr = (cells) => `<tr>${cells.map((c) => `<td>${c}</td>`).join('')}</tr>`;
+    const rowIn = (list, r, k, ph = '', type = 'text', cls = '') => `<input class="${cls}" type="${type}" data-sil="${list}" data-id="${r.id}" data-k="${k}" value="${esc(r[k] ?? '')}" placeholder="${esc(ph)}">`;
+    const selIn = (list, r, k, arr) => `<select data-sil="${list}" data-id="${r.id}" data-k="${k}"><option value=""></option>${arr.map((x) => `<option ${r[k] === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>`;
+    return `
     ${osm ? `<div class="grid2 si-grid">
     <section class="card">
       <h3>대중교통</h3>
@@ -708,33 +492,6 @@ out tags geom;`;
     </div>`;
   }
 
-  /* ── 보드 ─────────────────────────────────────── */
-  function board(p) {
-    const si = settings(p), A = analyze(p);
-    const fig = (id) => `<figure>${diagram(p, id, A, si.labels)}</figure>`;
-    const wind = S.data.clim ? `<figure class="wide">${dgWind(p, A)}</figure>` : '';
-    const li = (arr) => arr.filter(Boolean).map((t) => `<li>${esc(t)}</li>`).join('');
-    const sw = (k) => (si.swot[k] || '').split(/\n+/).filter(Boolean);
-    const css = `.bd { display: grid; grid-template-columns: 1fr 1fr 1fr 86mm; grid-template-rows: auto auto; gap: 4mm; font-size: 8pt; }
-      .bd figure { margin: 0; border: 0.25mm solid #999; } .bd figure svg { display: block; width: 100%; height: auto; }
-      .bd figure.wide { grid-column: span 2; } .bd .side { grid-row: span 2; grid-column: 4; display: flex; flex-direction: column; gap: 3mm; }
-      .bd h4 { font-size: 9pt; margin: 0 0 1mm; border-bottom: 0.3mm solid #111; } .bd ul { margin: 0; padding-left: 4mm; } .bd li { margin: 0.4mm 0; }
-      .bd table td, .bd table th { padding: 0.8mm 1.4mm; font-size: 7.5pt; }`;
-    const body = `<div class="bd">${fig('access')}${fig('roads')}${fig('land')}
-      <div class="side">
-        <div><h4>교통</h4><ul>${li([A.st ? `${A.st.name}역 ${fmt(A.st.d, 0)}m(도보 ${walkMin(A.st.d)}분) · ${A.tod}` : '1.5km 내 역 없음', `버스 정류장 500m 내 ${A.stops500}곳`, ...A.front.map((r) => `접도 ${r.side}: ${r.name || ROAD[r.hw].name} 약 ${fmt(r.width, 0)}m · 통행 ${ROAD[r.hw].grade}(추정 ${ROAD[r.hw].aadt}/일)`),
-          ...si.traffic.filter((r) => r.road).map((r) => `실측 ${r.road}: ${fmt(AP.num(r.aadt), 0)}대/일${r.src ? ` (${r.src})` : ''}`)])}</ul></div>
-        <div><h4>보행 · 상권</h4><ul>${li([`보행 활력 지수(추정) ${A.walk.score}/100 · ${A.walk.grade}`, `400m 내 생활 시설 ${A.poi400.length}곳 (${A.poiCat.filter((c) => c.n).map((c) => `${c.name} ${c.n}`).join(', ')})`,
-          ...si.pop.filter((r) => r.place).map((r) => `${r.place}: ${fmt(AP.num(r.count), 0)}${r.unit || ''} ${r.time || ''}`)])}</ul></div>
-        <div><h4>도시계획 · 개발계획</h4><ul>${li([...A.inZones.map((z) => `대지 포함: ${z.kind} ${z.name}`), ...A.zones.filter((z) => !z.inside).slice(0, 3).map((z) => `${fmt(z.dist, 0)}m: ${z.kind} ${z.name}`), ...si.devs.filter((d) => d.name).map((d) => `${d.name}${d.kind ? ` · ${d.kind}` : ''}${d.status ? ` · ${d.status}` : ''}${d.note ? ` — ${d.note}` : ''}`)]) || '<li>-</li>'}</ul></div>
-        <div><h4>환경</h4><ul>${li([A.windW && `겨울 주풍 ${A.windW.name} / 여름 주풍 ${A.windS ? A.windS.name : '-'}`, A.slope && `평균 경사 ${fmt(A.slope.pct, 1)}% (${F.dir8(A.slope.down)}쪽 하향)`, A.noise.length && `소음 노출: ${A.noise.join('·')}측 간선도로`])}</ul></div>
-        <table><tbody>${[['S', '강점'], ['W', '약점'], ['O', '기회'], ['T', '위협']].map(([k, n]) => `<tr><th>${k} ${n}</th><td><ul>${li(sw(k))}</ul></td></tr>`).join('')}</tbody></table>
-      </div>
-      ${fig('sun')}${wind}</div>
-      <p class="note">자료: OpenStreetMap 기여자(ODbL), Open-Meteo, 브이월드. 교통량·유동인구는 도로 위계·시설 밀도 기반 추정치이며 실측·공식 자료로 대체하세요. ${esc(AP.today())}</p>`;
-    return AP.Drawings.board(p, '대지 분석', 'A-010', body, css);
-  }
-
   /* ── 불러오기 ───────────────────────────────── */
   async function loadAll(p) {
     const ll = siteLL(p);
@@ -747,14 +504,18 @@ out tags geom;`;
       S.busy[id] = false; draw();
     };
     D.d3 = await from3D(p, ll, true);
+    // 대지 분석 다이어그램이 받아 둔 원자료(같은 위치)가 있으면 그대로 쓴다 — 같은 OSM을 두 번 받지 않음
+    let shared = null;
+    try { shared = AP.SAData ? await AP.SAData.loadRaw(p) : null; } catch (e) { shared = null; }
+    if (shared && shared.ll && moved(shared.ll, ll)) shared = null;
     await Promise.all([
-      job('osm', () => fetchOSM(ll), (v) => { D.osm = v; }),
-      job('clim', () => fetchClimate(ll), (v) => { D.clim = v; }),
+      job('osm', async () => (shared && shared.osm && shared.osm.els ? parseOSM(shared.osm.els, ll) : fetchOSM(ll)), (v) => { D.osm = v; }),
+      job('clim', async () => (shared && shared.clim ? shared.clim : fetchClimate(ll)), (v) => { D.clim = v; }),
       job('plans', () => fetchPlans(ll), (v) => { D.plans = v; }),
     ]);
     try { await AP.M3.store(key(p), D); } catch (e) { /* 보관 실패는 무시 */ }
     draw();
-    if (S.ctx) S.ctx.toast(Object.keys(S.err).length ? '일부 자료를 받지 못했습니다. 각 항목의 상태를 확인하세요.' : '주변 정보를 불러왔습니다.');
+
   }
 
   /* ── 마운트 · 이벤트 ─────────────────────────── */
@@ -763,11 +524,14 @@ out tags geom;`;
     const p = S.ctx.current();
     const y = window.scrollY;
     S.el.innerHTML = html(p);
+    if (S.statsEl) S.statsEl.innerHTML = statsHtml(p);
     window.scrollTo(0, y);
+    if (S.ctx.onState) S.ctx.onState();
   }
 
-  async function mount(el, p, ctx) {
-    S.el = el; S.ctx = ctx;
+  /* el: 표 칸, opt.statsEl: 핵심 지표 칸(페이지 맨 위) */
+  async function mount(el, p, ctx, opt = {}) {
+    S.el = el; S.ctx = ctx; S.statsEl = opt.statsEl || null;
     settings(p);
     if (S.pid !== p.id) {
       S.pid = p.id; S.data = null; S.err = {}; S.busy = {};
@@ -785,15 +549,12 @@ out tags geom;`;
       })();
     }
     if (!S.data) {
-      el.innerHTML = '<section class="card"><p class="muted">대지 분석 자료를 여는 중…</p></section>';
+      el.innerHTML = '<p class="muted">교통·상권 자료를 여는 중…</p>';
       await S.opening;
     }
     if (S.el !== el || !el.isConnected) return;
     draw();
-    el.addEventListener('click', onClick);
-    el.addEventListener('change', onChange);
-    const ll = siteLL(p);
-    if (ll && S.data && !S.data.osm && S.tried !== p.id && !Object.values(S.busy).some(Boolean)) { S.tried = p.id; loadAll(p); }
+    if (!el.dataset.bound) { el.dataset.bound = '1'; el.addEventListener('click', onClick); el.addEventListener('change', onChange); }
   }
 
   function onChange(e) {
@@ -803,13 +564,11 @@ out tags geom;`;
       let o = si; for (let i = 0; i < ks.length - 1; i++) o = o[ks[i]];
       o[ks[ks.length - 1]] = t.type === 'checkbox' ? t.checked : t.value;
       S.ctx.save(p);
-      if (t.type === 'checkbox' || t.tagName === 'SELECT') draw();
       return;
     }
     if (t.dataset.sil) {
       const r = si[t.dataset.sil].find((x) => x.id === t.dataset.id);
       if (r) { r[t.dataset.k] = t.value; S.ctx.save(p); }
-      if (t.dataset.sil === 'devs' && si.dg === 'land') draw();
     }
   }
 
@@ -817,8 +576,6 @@ out tags geom;`;
     const b = e.target.closest('[data-si]');
     if (!b) return;
     const p = S.ctx.current(), si = settings(p), act = b.dataset.si;
-    if (act === 'load') { S.tried = p.id; return loadAll(p); }
-    if (act === 'dg') { si.dg = b.dataset.id; S.ctx.save(p); return draw(); }
     if (act === 'add') { si[b.dataset.list].push({ id: uid() }); S.ctx.save(p); return draw(); }
     if (act === 'del') { si[b.dataset.list] = si[b.dataset.list].filter((x) => x.id !== b.dataset.id); S.ctx.save(p); return draw(); }
     if (act === 'swot-fill') {
@@ -829,14 +586,10 @@ out tags geom;`;
       }
       S.ctx.save(p); return draw();
     }
-    const A = analyze(p), svg = diagram(p, si.dg, A, si.labels);
-    const nm = `${p.name}_대지분석_${(DG.find((g) => g.id === si.dg) || {}).name || si.dg}`;
-    if (act === 'svg' && svg) return F.save(nm + '.svg', F.standalone(svg), 'image/svg+xml');
-    if (act === 'png' && svg) { try { F.save(nm + '.png', await F.png(svg, 2400)); } catch (err) { S.ctx.toast(err.message); } return; }
-    if (act === 'board') return S.ctx.openSheet(board(p));
   }
 
   function unmount() { S.el = null; }
 
-  return { mount, unmount, analyze, parseOSM, climateOf, suggest, ROAD, overpass, fetchClimate, prevailing, _S: S };
+  const status = () => ({ busy: S.busy, err: S.err, plans: S.data && S.data.plans, at: S.data && S.data.plansAt });
+  return { mount, unmount, loadAll, statsHtml, status, analyze, parseOSM, climateOf, suggest, ROAD, overpass, fetchClimate, prevailing, _S: S };
 })();

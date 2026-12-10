@@ -313,7 +313,7 @@ AP.Parking = (() => {
       figure = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 ${-im.h} ${im.w} ${im.h}" class="pk-svg" data-imgpx="1"><image href="${im.url}" x="0" y="${-im.h}" width="${im.w}" height="${im.h}"/>${S.cal.map((q) => `<circle cx="${q[0]}" cy="${-q[1]}" r="${im.w / 150}" fill="#c0392b"/>`).join('')}</svg>`;
     } else if (G && G.B) figure = svgOf(p, G, r, { draft, labels: k.labels !== false });
     else if (G && G.need === 'boundary') figure = svgOf(p, { B: [[0, 0], [S.store.img.w * k.img.scale, 0], [S.store.img.w * k.img.scale, S.store.img.h * k.img.scale], [0, S.store.img.h * k.img.scale]], holes: [], img: true, E: null }, null, { draft, dimImg: true });
-    const msg = G && G.err ? G.err : !G ? (k.src === 'dxf' ? 'DXF·DWG 평면을 넣어 주세요(끌어다 놓기 가능).' : k.src === 'img' ? '평면 이미지(PNG·JPG)를 넣어 주세요.' : k.src === 'site' ? '대지 경계를 불러오지 못했습니다. 3D 탭에서 브이월드 지적을 불러오거나 01 대지에 대지면적을 입력하세요.' : '')
+    const msg = G && G.err ? G.err : !G ? (k.src === 'dxf' ? 'DXF·DWG 평면을 넣어 주세요(끌어다 놓기 가능).' : k.src === 'img' ? '평면 이미지(PNG·JPG)를 넣어 주세요.' : k.src === 'site' ? '대지 경계를 불러오지 못했습니다. 3D 모형에서 브이월드 지적을 불러오거나 01 대지에 대지면적을 입력하세요.' : '')
       : G.need === 'scale' ? '① 축척 맞추기: [축척 두 점]을 누르고 평면에서 길이를 아는 두 점(예: 기둥 중심 간 8.4m)을 클릭하세요.'
         : G.need === 'boundary' ? '② [주차 영역 그리기]로 주차장 외곽을 차례로 클릭하고, 첫 점을 다시 누르거나 [닫기]로 마칩니다.' : '';
     const opt = (arr, v) => arr.map(([a, n]) => `<option value="${a}" ${String(v) === String(a) ? 'selected' : ''}>${n}</option>`).join('');
@@ -334,7 +334,7 @@ AP.Parking = (() => {
             ${S.store && S.store.img ? `<div class="seg seg-wrap">${toolBtn('scale', '축척 두 점')}${toolBtn('boundary', '주차 영역 그리기')}</div>
               ${k.img && k.img.scale ? `<p class="small">축척 1px = ${fmt(k.img.scale * 1000, 1)}mm ${k.img.B ? `· 영역 ${fmt(Math.abs(F.area(k.img.B)), 0)}㎡` : ''}</p>` : ''}` : ''}
             <p class="small muted">스캔·캡처한 평면도 위에 직접 그립니다. 이미지는 이 브라우저에만 보관됩니다.</p>` : ''}
-          ${k.src === 'site' ? '<p class="small muted">3D 탭의 지적 경계(없으면 대지면적 정사각형)로 지상 주차를 검토합니다. 건물 자리는 [장애물 추가]로 빼세요.</p>' : ''}
+          ${k.src === 'site' ? '<p class="small muted">3D 모형의 지적 경계(없으면 대지면적 정사각형)로 지상 주차를 검토합니다. 건물 자리는 [장애물 추가]로 빼세요.</p>' : ''}
           ${G && G.B ? `<div class="seg seg-wrap">${toolBtn('entry', '진입 위치')}${toolBtn('hole', '장애물 추가')}${(k.rholes || []).length ? '<button data-pk="clear-holes">장애물 지우기</button>' : ''}</div>` : ''}
           ${S.pts.length ? `<div class="row gap"><button class="primary" data-pk="close">닫기 (${S.pts.length}점)</button><button data-pk="undo">한 점 취소</button><button data-pk="cancel">취소</button></div>` : ''}
         </section>
@@ -492,7 +492,7 @@ AP.Parking = (() => {
     }
   }
 
-  /* 대지 경계(3D 탭 자료) */
+  /* 대지 경계(3D 모형 자료) */
   async function loadSite(p) {
     S.store = S.store || {};
     let ring = null;

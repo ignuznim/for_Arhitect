@@ -4,7 +4,7 @@
  *   - 대지 경계: 지적(연속지적도) 또는 계획 경계(대지 탭)
  *   - 도로·철도·보행로·수계·녹지·랜드마크·생활 시설·대중교통: OpenStreetMap(Overpass)
  *   - 건물 윤곽·층수·용도: 브이월드 건물(LT_C_SPBD, 인증키 필요) → 없으면 OpenStreetMap 건물
- *   - 표고: 3D 탭 공개 표고(AWS Terrain Tiles, 한국은 SRTM 약 30m) → 없으면 직접 받음
+ *   - 표고: 3D 모형 공개 표고(AWS Terrain Tiles, 한국은 SRTM 약 30m) → 없으면 직접 받음
  *   - 바람: Open-Meteo 과거 기상(ERA5 재분석, 격자 약 10~25km) — 대지 실측 아님
  *  받은 원자료는 이 브라우저(IndexedDB)에만 보관한다.
  */
@@ -170,7 +170,7 @@ out tags geom;`;
   async function loadRaw(p) { try { return (await AP.M3.load(KEY(p))) || null; } catch (e) { return null; } }
   async function saveRaw(p, raw) { try { await AP.M3.store(KEY(p), raw); } catch (e) { /* 저장 공간 부족 등 — 이번 세션에만 유지 */ } }
 
-  /* 3D 탭 원자료(건물·표고) */
+  /* 3D 모형 원자료(건물·표고) */
   async function from3D(p) { try { return (await AP.M3.load(p.id)) || null; } catch (e) { return null; } }
 
   /* 전체 수집. onStep(id, state, info)로 진행 상황을 알린다. only: 다시 받을 출처 목록 */
@@ -182,9 +182,9 @@ out tags geom;`;
     const want = (id) => !only || only.includes(id);
     const r3 = await from3D(p);
     const jobs = [];
-    // 건물: 브이월드(3D 탭 자료 → 직접) 우선
+    // 건물: 브이월드(3D 모형 자료 → 직접) 우선
     if (want('vw')) jobs.push((async () => {
-      if (r3 && r3.vw && r3.vw.buildings && r3.vw.buildings.length) { raw.vw = { buildings: r3.vw.buildings, at: r3.vw.at, radius: r3.vw.radius, via: '3D 탭' }; onStep('vw', 'ok'); return; }
+      if (r3 && r3.vw && r3.vw.buildings && r3.vw.buildings.length) { raw.vw = { buildings: r3.vw.buildings, at: r3.vw.at, radius: r3.vw.radius, via: '3D 모형' }; onStep('vw', 'ok'); return; }
       if (!AP.VWorld || !AP.VWorld.key()) { if (!raw.vw) raw.vw = null; onStep('vw', 'none', '브이월드 인증키 없음 — OpenStreetMap 건물로 대신'); return; }
       onStep('vw', 'busy');
       try { const v = await AP.M3.fetchVWorld(ll, R_BLD, p.site.pnus && p.site.pnus.length ? p.site.pnus : p.site.pnu); raw.vw = { buildings: v.buildings, at: v.at, radius: R_BLD, via: '직접' }; onStep('vw', 'ok'); } catch (e) { onStep('vw', 'err', e.message); }
@@ -194,10 +194,10 @@ out tags geom;`;
       try { raw.osm = { els: await fetchOSM(ll, true), at: new Date().toISOString() }; onStep('osm', 'ok'); } catch (e) { onStep('osm', 'err', e.message); }
     })());
     if (want('dem')) jobs.push((async () => {
-      if (r3 && r3.dem && r3.dem.pts && (r3.dem.half || 0) >= 1200) { raw.dem = { ...r3.dem, via: '3D 탭' }; onStep('dem', 'ok'); return; }
+      if (r3 && r3.dem && r3.dem.pts && (r3.dem.half || 0) >= 1200) { raw.dem = { ...r3.dem, via: '3D 모형' }; onStep('dem', 'ok'); return; }
       onStep('dem', 'busy');
       try { raw.dem = { ...(await AP.M3.fetchDEM(ll, 1450)), half: 1450, via: '직접' }; onStep('dem', 'ok'); } catch (e) {
-        if (r3 && r3.dem && r3.dem.pts) { raw.dem = { ...r3.dem, via: '3D 탭(범위 좁음)' }; onStep('dem', 'ok', '3D 탭 표고(범위 좁음)를 사용'); } else onStep('dem', 'err', e.message);
+        if (r3 && r3.dem && r3.dem.pts) { raw.dem = { ...r3.dem, via: '3D 모형(범위 좁음)' }; onStep('dem', 'ok', '3D 모형 표고(범위 좁음)를 사용'); } else onStep('dem', 'err', e.message);
       }
     })());
     if (want('clim')) jobs.push((async () => {
@@ -265,6 +265,7 @@ out tags geom;`;
       ctx.prov.dem = { src: raw.dem.src || 'AWS Terrain Tiles(공개 표고)', at: raw.dem.at, note: '한국은 SRTM 약 30m 해상도 — 개략 지형', via: raw.dem.via };
     }
     if (raw && raw.clim) { ctx.clim = raw.clim; ctx.prov.clim = { src: `Open-Meteo 과거 기상(ERA5 재분석) ${raw.clim.year}년`, at: raw.clim.at, note: '격자 단위 재분석 자료 — 대지 실측 풍향·풍속 아님' }; }
+    ctx.at = raw && raw.at;
     ctx.siteMeta = { name: p.name || '', address: p.site.address || '', area: AP.num ? AP.num(p.site.siteArea) : +p.site.siteArea || 0 };
     // 격자(지연 계산, 범위·셀 크기별 보관)
     const grids = new Map();
