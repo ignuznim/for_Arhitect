@@ -65,7 +65,8 @@ AP.SAGeo = (() => {
     flush();
     return res;
   }
-  const near = (pts, E, pad = 0) => pts.some((q) => Math.abs(q[0]) <= E + pad && Math.abs(q[1]) <= E + pad);
+  // 범위(사방 E+pad) 안에 걸치는지: 꼭짓점이 모두 밖이어도 범위를 덮는 큰 도형(용도지역·공원)을 놓치지 않게 외접 사각형 겹침으로 본다
+  const near = (pts, E, pad = 0) => { const L = E + pad; if (pts.some((q) => Math.abs(q[0]) <= L && Math.abs(q[1]) <= L)) return true; const [a, b, c, d] = bbox(pts); return a <= L && c >= -L && b <= L && d >= -L; };
 
   /* Chaikin 곡선 다듬기 */
   function chaikin(pts, it = 2, closed = false) {

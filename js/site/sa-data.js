@@ -230,6 +230,10 @@ out tags geom;`;
       prov: {}, raw,
     };
     if (ctx.site) ctx.site.c = [0, 0];
+    // 도시계획 구역·용도지역(SiteInfo가 브이월드에서 받은 것) — 받는 시점이 달라 함수로 읽는다
+    const si = () => (AP.SiteInfo && AP.SiteInfo._S && AP.SiteInfo._S.data) || {};
+    ctx.plans = () => si().plans || null;
+    ctx.plansAt = () => si().plansAt || '';
     // OSM
     const osm = raw && raw.osm ? parseOSM(raw.osm.els, P) : null;
     ctx.osm = osm;

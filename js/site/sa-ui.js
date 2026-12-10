@@ -22,10 +22,10 @@ AP.SiteStudio = (() => {
   ];
   const PRESETS = {
     pastel: { ko: '파스텔(기본)', theme: {} },
-    mono: { ko: '흑백 선화', theme: { cat: { arch: '#8f8f8f', trans: '#5d5d5d', land: '#9a9a9a', hydro: '#7a7a7a', topo: '#555555', sun: '#9b9b9b', walk: '#8a8a8a', wind: '#6f6f6f', view: '#666666', noise: '#7d7d7d' }, site: '#1f1f1f' } },
-    warm: { ko: '웜 그레이', theme: { cat: { arch: '#a89a86', trans: '#b9805e', land: '#9aa384', hydro: '#8fa3ad', topo: '#76716a', sun: '#caa25a', walk: '#b6919c', wind: '#958f86', view: '#8b8a85', noise: '#a5806f' }, ground: '#f4f1ec' } },
+    mono: { ko: '흑백 선화', theme: { cat: { com: '#7b7b7b', plan: '#6a6a6a', arch: '#8f8f8f', trans: '#5d5d5d', land: '#9a9a9a', hydro: '#7a7a7a', topo: '#555555', sun: '#9b9b9b', walk: '#8a8a8a', wind: '#6f6f6f', view: '#666666', noise: '#7d7d7d' }, site: '#1f1f1f' } },
+    warm: { ko: '웜 그레이', theme: { cat: { com: '#b48a7c', plan: '#8f8798', arch: '#a89a86', trans: '#b9805e', land: '#9aa384', hydro: '#8fa3ad', topo: '#76716a', sun: '#caa25a', walk: '#b6919c', wind: '#958f86', view: '#8b8a85', noise: '#a5806f' }, ground: '#f4f1ec' } },
   };
-  const CAT_KO = { arch: '건축', trans: '교통', land: '녹지', hydro: '수계', topo: '지형', sun: '태양', walk: '보행', wind: '바람', view: '조망', noise: '소음', site: '대지 경계' };
+  const CAT_KO = { com: '상권', plan: '도시계획', arch: '건축', trans: '교통', land: '녹지', hydro: '수계', topo: '지형', sun: '태양', walk: '보행', wind: '바람', view: '조망', noise: '소음', site: '대지 경계' };
 
   function settings(p) {
     p.sa = p.sa || {};
@@ -42,7 +42,8 @@ AP.SiteStudio = (() => {
     if (s.drape == null) s.drape = true;
     return s;
   }
-  const opts = (s) => ({ E: +s.E, ci: s.ci ? +s.ci : null, eye: +s.eye, setback: +s.setback, theme: s.theme, text: s.text, hide: s.hide, isoIds: s.isoIds, gridIds: s.gridIds, title: s.title });
+  const curSi = () => { try { return (S.app && S.app.current && S.app.current().si) || null; } catch (e) { return null; } };
+  const opts = (s) => ({ si: curSi(), E: +s.E, ci: s.ci ? +s.ci : null, eye: +s.eye, setback: +s.setback, theme: s.theme, text: s.text, hide: s.hide, isoIds: s.isoIds, gridIds: s.gridIds, title: s.title });
   /* 매스·그늘 겹치기 옵션(프로젝트 p가 있어야 계산) */
   function full(p, s) {
     const o = opts(s), ctx = S.data, M = AP.SAMass;
@@ -120,7 +121,7 @@ AP.SiteStudio = (() => {
           <select data-saf="dpi">${[150, 200, 300].map((v) => `<option value="${v}" ${+s.dpi === v ? 'selected' : ''}>${v}dpi</option>`).join('')}</select>
           <button data-sa="svg">SVG</button><button data-sa="png">PNG</button><button data-sa="pdf" title="인쇄 창에서 ‘PDF로 저장’ — 선·글자가 벡터로 저장됩니다">PDF</button>
           <span class="grow"></span>
-          <button data-sa="all" class="ghost">17종 SVG 모두</button>
+          <button data-sa="all" class="ghost">전체 SVG 모두</button>
         </div>`}
       </section>
       <aside class="sa-right">
@@ -256,7 +257,7 @@ AP.SiteStudio = (() => {
 
   /* ── 자연어 명령 ── */
   const COLORS = [[/주황|오렌지/, '#d9824b'], [/테라코타/, '#c0674a'], [/빨강|빨간|붉은|레드|적색/, '#c8463a'], [/하늘/, '#8fb8d6'], [/남색|네이비/, '#3f5a85'], [/청록|민트/, '#5ea3a0'], [/파랑|파란|푸른|블루|청색/, '#5f8fb8'], [/연두/, '#a9c48c'], [/초록|녹색|그린/, '#7fa36e'], [/노랑|노란|옐로/, '#e0b13e'], [/금색|골드/, '#c99a2e'], [/보라|라벤더|퍼플/, '#a58cc0'], [/분홍|핑크/, '#d68ea8'], [/회색|그레이/, '#8a8d91'], [/검정|검은|블랙/, '#2b2b2b'], [/베이지/, '#c9b59a'], [/갈색|브라운/, '#8f6f52']];
-  const CATW = [[/교통|도로|동선|대중교통/, 'trans'], [/수계|물|하천|배수|침수/, 'hydro'], [/녹지|조경|식생|공원|생태/, 'land'], [/지형|경사|등고선|표고/, 'topo'], [/태양|일조|해 |그림자/, 'sun'], [/보행|도보|걷/, 'walk'], [/바람|풍/, 'wind'], [/조망|가시|시야/, 'view'], [/소음/, 'noise'], [/대지 ?경계|대상지|대지를|대지의/, 'site'], [/용도/, 'use'], [/건축|건물/, 'arch']];
+  const CATW = [[/상권|상가|상점/, 'com'], [/도시계획|개발계획|용도지역/, 'plan'], [/교통|도로|동선|대중교통/, 'trans'], [/수계|물|하천|배수|침수/, 'hydro'], [/녹지|조경|식생|공원|생태/, 'land'], [/지형|경사|등고선|표고/, 'topo'], [/태양|일조|해 |그림자/, 'sun'], [/보행|도보|걷/, 'walk'], [/바람|풍/, 'wind'], [/조망|가시|시야/, 'view'], [/소음/, 'noise'], [/대지 ?경계|대상지|대지를|대지의/, 'site'], [/용도/, 'use'], [/건축|건물/, 'arch']];
   function nl(p, cmd) {
     const s = settings(p), th = s.theme, done = [];
     th.cat = th.cat || {}; th.emph = th.emph || {};
@@ -418,5 +419,5 @@ AP.SiteStudio = (() => {
   }
   function unmount() { hide3D(); S.el = null; }
 
-  return { mount, unmount, collect, nl, settings, viewOf, status: () => ({ status: S.status, busy: S.busy, ctx: S.data }), _S: S };
+  return { mount, unmount, collect, nl, refresh: () => render(), settings, viewOf, status: () => ({ status: S.status, busy: S.busy, ctx: S.data }), _S: S };
 })();

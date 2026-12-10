@@ -76,7 +76,11 @@ AP.SitePage = (() => {
     head();
     const hadRaw = await AP.SiteStudio.mount(el.querySelector('#spStudio'), p, S.app);
     if (S.el !== el) return;
-    AP.SiteInfo.mount(el.querySelector('#spInfo'), p, S.app, { statsEl: el.querySelector('#spStats') });
+    // 도시계획 구역을 늦게 받으면(브이월드) 다이어그램을 다시 그린다
+    let plAt = null;
+    let rt = null;
+    const siApp = { ...S.app, save: (q) => { S.app.save(q); clearTimeout(rt); rt = setTimeout(() => { if (AP.SiteStudio._S.el) AP.SiteStudio.refresh(); }, 600); }, onState: () => { head(); const d = AP.SiteInfo._S.data, at = d && d.plansAt; if (at && at !== plAt) { plAt = at; if (plAt && AP.SiteStudio._S.el) AP.SiteStudio.refresh(); } } };
+    AP.SiteInfo.mount(el.querySelector('#spInfo'), p, siApp, { statsEl: el.querySelector('#spStats') });
     // 지금 보고 있는 칸을 머리 탭에 표시
     if (S.spy) S.spy.disconnect();
     S.spy = new IntersectionObserver((es) => {

@@ -1,4 +1,4 @@
-/* 대지 분석 스튜디오 — 분석 17종 (계산만 한다. 그리기는 sa-render.js)
+/* 대지 분석 스튜디오 — 분석 22종 (계산만 한다. 그리기는 sa-render.js)
  *  각 분석은 같은 바탕 자료(ctx)와 같은 범위(E: 대지 중심에서 사방 E m)를 쓰고, 다음을 돌려준다:
  *   { status: 'ok'|'partial'|'none', basis: 'data'|'derived'|'model',
  *     base: 바탕 지도 표현('ctx'|'ghost'|'fg'|'use'|'topo'),
@@ -741,6 +741,270 @@ AP.SAAnalyses = (() => {
   }
 
   /* ── 목록 ── */
+  /* ══ E. 교통 · 상권 · 계획 — 표 대신 지도 위 도식(히트맵·흐름선·구역) ══ */
+  // 격자 값 → 6단계 칸 묶음(heat.<범주>.<1~6>). lv(v): 0이면 칠하지 않음
+  function heatCells(n, cs, E, val, lv, cat) {
+    const runs = [[], [], [], [], [], [], []];
+    for (let j = 0; j < n; j++) {
+      let s = 0, c0 = 0;
+      for (let i = 0; i <= n; i++) {
+        const c = i < n ? lv(val[j * n + i]) : 0;
+        if (c !== c0) { if (c0 > 0) runs[c0].push([-E + s * cs, -E + j * cs, (i - s) * cs, cs]); s = i; c0 = c; }
+      }
+    }
+    return [1, 2, 3, 4, 5, 6].map((k) => ({ t: 'cells', runs: runs[k], role: `heat.${cat}.${k}` })).filter((f) => f.runs.length);
+  }
+  const heatLegend = (cat, labels) => labels.map((ko, i) => ({ role: `heat.${cat}.${i + 1}`, ko }));
+  // 점 자료의 커널 밀도(가우스): 격자 n×n, 띠폭 bw(m)
+  function kde(pts, E, n, bw) {
+    const cs = 2 * E / n, val = new Float32Array(n * n), r = Math.ceil(2.5 * bw / cs), k2 = 1 / (2 * bw * bw);
+    for (const p of pts) {
+      const ci = Math.floor((p[0] + E) / cs), cj = Math.floor((p[1] + E) / cs), w = p[2] || 1;
+      for (let j = Math.max(0, cj - r); j <= Math.min(n - 1, cj + r); j++) for (let i = Math.max(0, ci - r); i <= Math.min(n - 1, ci + r); i++) {
+        const x = -E + (i + 0.5) * cs - p[0], y = -E + (j + 0.5) * cs - p[1];
+        val[j * n + i] += w * Math.exp(-(x * x + y * y) * k2);
+      }
+    }
+    return { val, cs, n };
+  }
+  // 보행망에서 여러 출발점(역·정류장)까지 거리: 임의 지점 → 가장 가까운 출발점 보행 거리(m)
+  function netFrom(ctx, key, pts) {
+    return ctx.memo('nf|' + key, () => {
+      const W = walkNet(ctx); if (!W || !pts.length) return null;
+      const { P } = W.g, src = [];
+      for (const q of pts) { let bi = -1, bd = Infinity; P.forEach((v, i) => { const d = G.dist(v, q); if (d < bd) { bd = d; bi = i; } }); if (bi >= 0 && bd < 250) src.push([bi, bd * 1.2]); }
+      if (!src.length) return null;
+      const Dd = G.dijkstra(W.g, src), cell = 60, hash = new Map();
+      P.forEach((q, i) => { const k = `${Math.floor(q[0] / cell)},${Math.floor(q[1] / cell)}`; (hash.get(k) || hash.set(k, []).get(k)).push(i); });
+      return (p) => {
+        const ci = Math.floor(p[0] / cell), cj = Math.floor(p[1] / cell); let best = Infinity;
+        for (let a = -2; a <= 2; a++) for (let b = -2; b <= 2; b++) for (const i of hash.get(`${ci + a},${cj + b}`) || []) { const v = Dd[i] + G.dist(p, P[i]) * 1.2; if (v < best) best = v; }
+        return best;
+      };
+    });
+  }
+  // 두 선분의 교점(없으면 null)
+  const segX = (a, b, c, d) => {
+    const r = [b[0] - a[0], b[1] - a[1]], q = [d[0] - c[0], d[1] - c[1]], den = r[0] * q[1] - r[1] * q[0];
+    if (Math.abs(den) < 1e-9) return null;
+    const t = ((c[0] - a[0]) * q[1] - (c[1] - a[1]) * q[0]) / den, u = ((c[0] - a[0]) * r[1] - (c[1] - a[1]) * r[0]) / den;
+    return t >= 0 && t <= 1 && u >= 0 && u <= 1 ? [a[0] + t * r[0], a[1] + t * r[1]] : null;
+  };
+  const COMCAT = { food: '음식·카페', shop: '판매·상점', svc: '생활 서비스', med: '의료', edu: '교육', cul: '문화', etc: '기타' };
+  const nGrid = (E) => Math.max(60, Math.min(110, Math.round(E / 9)));
+
+  /* ── 18. 상권 밀도(히트맵) ── */
+  function commerce(ctx, o) {
+    const E = o.E;
+    if (!ctx.osm) return none(['상점·음식점·시설(OpenStreetMap)']);
+    const pois = ctx.osm.pois.filter((x) => inBox(x.p, E, 150) && x.cat !== 'edu');
+    if (pois.length < 5) return { ...none(['상점·음식점 위치(범위 안 5곳 미만)'], ['OpenStreetMap에 등록된 상점·음식점이 너무 적어 밀도를 그릴 수 없습니다. 상권 정보(소상공인시장진흥공단 상가업소 자료)로 보완하세요.']) };
+    const n = nGrid(E), bw = Math.max(50, E / 7);
+    const K = kde(pois.map((x) => [x.p[0], x.p[1], x.cat === 'food' || x.cat === 'shop' ? 1 : 0.6]), E, n, bw);
+    let mx = 0; for (const v of K.val) if (v > mx) mx = v;
+    const lv = (v) => { const t = v / mx; return t < 0.08 ? 0 : t < 0.18 ? 1 : t < 0.3 ? 2 : t < 0.45 ? 3 : t < 0.62 ? 4 : t < 0.8 ? 5 : 6; };
+    const L = [{ id: 'heat', ko: '상업 시설 밀도', feats: heatCells(n, K.cs, E, K.val, lv, 'com') }];
+    L.push({ id: 'pts', ko: '시설 위치', feats: pois.filter((x) => inBox(x.p, E)).map((x) => ({ t: 'pt', p: x.p, role: 'com.pt' })) });
+    // 밀집 중심(국지 최대, 상위 단계) — 이름: 반경 안 가장 많은 업종
+    const peaks = [];
+    for (let j = 1; j < n - 1; j++) for (let i = 1; i < n - 1; i++) {
+      const v = K.val[j * n + i]; if (v < mx * 0.55) continue;
+      let top = true; for (let b = -1; b <= 1 && top; b++) for (let a = -1; a <= 1; a++) if ((a || b) && K.val[(j + b) * n + i + a] > v) { top = false; break; }
+      if (top) peaks.push({ p: [-E + (i + 0.5) * K.cs, -E + (j + 0.5) * K.cs], v });
+    }
+    peaks.sort((a, b) => b.v - a.v);
+    const pk = [];
+    for (const q of peaks) if (pk.every((x) => G.dist(x.p, q.p) > bw * 2)) pk.push(q);
+    const lab = pk.slice(0, 4).map((q, i) => {
+      const near = pois.filter((x) => G.dist(x.p, q.p) < bw); const cnt = {}; for (const x of near) cnt[x.cat] = (cnt[x.cat] || 0) + 1;
+      const top = Object.entries(cnt).sort((a, b) => b[1] - a[1])[0];
+      return [{ t: 'pt', p: q.p, role: 'com.peak' }, { t: 'label', p: q.p, text: `상권 중심 ${i + 1} · ${top ? COMCAT[top[0]] || top[0] : ''} ${near.length}곳`, tid: `com.pk${i}`, role: 'lbl.com', lead: true }];
+    }).flat();
+    L.push({ id: 'peak', ko: '밀집 중심', feats: lab });
+    L.push(...siteLayer(ctx));
+    const at = (q) => { const i = Math.floor((q[0] + E) / K.cs), j = Math.floor((q[1] + E) / K.cs); return i >= 0 && j >= 0 && i < n && j < n ? K.val[j * n + i] / mx : 0; };
+    const r500 = pois.filter((x) => G.dist(x.p, [0, 0]) <= 500), by = {}; for (const x of r500) by[x.cat] = (by[x.cat] || 0) + 1;
+    const d1 = pk[0] ? G.dist(pk[0].p, [0, 0]) : null;
+    return {
+      status: 'ok', basis: 'derived', base: 'ghost', layers: L,
+      legend: [...heatLegend('com', ['밀도 낮음', '', '보통', '', '', '밀도 높음']).filter((x, i) => i === 0 || i === 2 || i === 5), { role: 'com.peak', ko: '밀집 중심' }, { role: 'com.pt', ko: '상점·음식점·시설' }],
+      facts: [['대지 위치 밀도', `${Math.round(at([0, 0]) * 100)}% (범위 안 최고 = 100)`], ['500m 안 시설', `${r500.length}곳 — ${Object.entries(by).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, v]) => `${COMCAT[k] || k} ${v}`).join(' · ')}`], ['가장 큰 상권 중심', d1 != null ? `대지에서 ${G.dir8(G.bearing([0, 0], pk[0].p))}쪽 ${f0(d1)}m` : '-']],
+      notes: [`OpenStreetMap 시설 위치의 커널 밀도(띠폭 ${f0(bw)}m, 음식·판매 가중 1, 그 밖 0.6)를 범위 안 최댓값 대비로 칠했습니다. 매출·유동인구가 아닌 ‘시설 분포’이며, OSM 등록 정도에 따라 실제보다 적게 나올 수 있습니다.`],
+      src: ['osm'], missing: ['상가업소 전수 자료(소상공인시장진흥공단) — 있으면 더 정확'],
+    };
+  }
+
+  /* ── 19. 대중교통 접근 시간(히트맵) ── */
+  function transitHeat(ctx, o) {
+    const E = o.E;
+    if (!ctx.osm) return none(['역·정류장·보행망(OpenStreetMap)']);
+    const st = ctx.osm.stations.filter((s) => inBox(s.p, E, 1200)), bus = ctx.osm.stops.filter((s) => inBox(s.p, E, 400));
+    if (!st.length && !bus.length) return none(['역·버스 정류장(범위 주변 없음)']);
+    const fR = netFrom(ctx, 'rail', st.map((s) => s.p)), fB = netFrom(ctx, 'bus', bus.map((s) => s.p));
+    if (!fR && !fB) return none(['보행 네트워크(OpenStreetMap 도로·보행로)']);
+    const n = nGrid(E), cs = 2 * E / n, val = new Float32Array(n * n);
+    // 값 = 역까지 보행 시간(분). 역이 없으면 버스 정류장까지 보행 시간 + 3분(배차 대기 가정)
+    const railMode = !!fR;
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+      const q = [-E + (i + 0.5) * cs, -E + (j + 0.5) * cs];
+      val[j * n + i] = railMode ? fR(q) / WALK : fB(q) / WALK + 3;
+    }
+    const lv = (m) => (!isFinite(m) || m > 30 ? 0 : m <= 5 ? 6 : m <= 10 ? 5 : m <= 15 ? 4 : m <= 20 ? 3 : m <= 25 ? 2 : 1);
+    const L = [{ id: 'heat', ko: railMode ? '역까지 걸어서 걸리는 시간' : '버스까지 걸리는 시간', feats: heatCells(n, cs, E, val, lv, 'trans') }];
+    L.push({ id: 'rail', ko: '철도', feats: ctx.osm.rail.filter((r) => G.near(r.pts, E, 50)).map((r) => ({ t: 'line', pts: r.pts, role: r.tunnel ? 'ts.railu' : 'ts.rail' })) });
+    const busIn = bus.filter((s) => inBox(s.p, E));
+    L.push({ id: 'bus', ko: '버스 정류장 300m 권역', feats: busIn.flatMap((s) => [{ t: 'circle', p: s.p, r: 300, role: 'pt.iso' }, { t: 'pt', p: s.p, role: 'pt.bus' }]) });
+    L.push({ id: 'stops', ko: '역', feats: st.filter((s) => inBox(s.p, E)).flatMap((s, i) => [{ t: 'pt', p: s.p, role: 'pt.st' }, { t: 'label', p: s.p, text: `${s.name}${/역$/.test(s.name) ? '' : '역'}`, tid: `trh.st${i}`, role: 'lbl.st', lead: true }]) });
+    L.push(...siteLayer(ctx));
+    const r0 = fR ? fR([0, 0]) / WALK : null, b0 = fB ? fB([0, 0]) / WALK : null;
+    let good = 0, tot = 0; for (const v of val) { tot++; if (v <= 10) good++; }
+    const b300 = bus.filter((s) => (fB ? G.dist(s.p, [0, 0]) <= 300 : false)).length;
+    return {
+      status: 'ok', basis: 'derived', base: 'ghost', layers: L,
+      legend: [...heatLegend('trans', ['25–30분', '20–25분', '15–20분', '10–15분', '5–10분', '5분 이내']).reverse(), { role: 'pt.st', ko: '철도역' }, { role: 'pt.bus', ko: '버스 정류장' }, { role: 'pt.iso', ko: '정류장 300m 권역' }],
+      facts: [['대지 → 역(보행)', r0 != null && isFinite(r0) ? `${Math.max(1, Math.round(r0))}분` : '범위 안 없음'], ['대지 → 버스(보행)', b0 != null && isFinite(b0) ? `${Math.max(1, Math.round(b0))}분 · 300m 안 ${b300}곳` : '없음'], [railMode ? '역 10분 권역' : '버스 10분 권역', `범위의 ${Math.round(good / tot * 100)}%`]],
+      notes: [railMode ? '색 = 각 지점에서 가장 가까운 철도역까지 걸어서 걸리는 시간(80m/분, OSM 보행망 최단 거리). 버스는 정류장과 300m(약 4분) 권역으로 따로 표시했습니다.' : '범위 주변에 철도역이 없어 버스 정류장까지 보행 시간 + 3분(배차 대기 가정)으로 칠했습니다.', '실제 배차 간격·노선·환승은 반영하지 않습니다.'],
+      src: ['osm'], missing: ['노선·배차 자료(GTFS) — 있으면 실제 대기 시간 반영 가능'],
+    };
+  }
+
+  /* ── 20. 차량 교통 흐름(추정 + 조사값) ── */
+  function trafficFlow(ctx, o) {
+    const E = o.E;
+    if (!ctx.osm) return none(['도로(OpenStreetMap)']);
+    const roads = ctx.osm.roads.filter((r) => !r.tunnel && G.near(r.pts, E, 40) && r.hw !== 'pedestrian' && r.hw !== 'footway');
+    if (!roads.length) return none(['범위 안 도로']);
+    // 위계 → 추정 등급(5: 고속·간선, 1: 국지) — 교통량 실측이 아님
+    const lvOf = (r) => (r.r <= 2 ? 5 : r.r === 3 ? 4 : r.r === 4 ? 3 : r.r === 5 ? 2 : 1);
+    const cnt = ((o.si && o.si.traffic) || []).filter((t) => t.road && +t.aadt > 0);
+    const hit = (r) => r.name && cnt.find((t) => t.road.includes(r.name) || r.name.includes(t.road.split(/\s/)[0]));
+    const L = [{ id: 'base', ko: '도로', feats: roads.filter((r) => lvOf(r) <= 1).map((r) => ({ t: 'line', pts: r.pts, role: 'flow.road' })) }];
+    const flows = [];
+    for (const r of roads) {
+      let lv = lvOf(r); const c = hit(r);
+      if (c) lv = +c.aadt >= 60000 ? 5 : +c.aadt >= 30000 ? 4 : +c.aadt >= 15000 ? 3 : +c.aadt >= 5000 ? 2 : 1;
+      if (lv >= 2 || c) flows.push({ t: 'line', pts: r.pts, role: `flow.${lv}`, lv });
+    }
+    flows.sort((a, b) => a.lv - b.lv);
+    L.push({ id: 'flow', ko: '교통 흐름(굵기 = 등급)', feats: flows });
+    // 주요 교차점(등급 3 이상 도로끼리 만나는 점)
+    const maj = roads.filter((r) => lvOf(r) >= 3), xs = [];
+    for (let a = 0; a < maj.length; a++) for (let b = a + 1; b < maj.length; b++) {
+      if ((maj[a].name && maj[a].name === maj[b].name)) continue;
+      const A2 = maj[a].pts, B2 = maj[b].pts;
+      for (let i = 0; i < A2.length - 1; i++) for (let k = 0; k < B2.length - 1; k++) {
+        const p = segX(A2[i], A2[i + 1], B2[k], B2[k + 1]);
+        if (p && inBox(p, E) && xs.every((x) => G.dist(x, p) > 60)) xs.push(p);
+      }
+    }
+    L.push({ id: 'node', ko: '주요 교차점', feats: xs.map((p) => ({ t: 'circle', p, r: Math.max(12, E / 40), role: 'pt.iso' })) });
+    // 조사값 라벨
+    const lab = [];
+    for (const [i, c] of cnt.entries()) { const r = roads.find((x) => x.name && (c.road.includes(x.name) || x.name.includes(c.road.split(/\s/)[0]))); if (!r) continue; const p = r.pts[Math.floor(r.pts.length / 2)]; if (!inBox(p, E)) continue; lab.push({ t: 'pt', p, role: 'flow.cnt' }, { t: 'label', p, text: `${r.name} ${(+c.aadt).toLocaleString()}대/일${c.peak ? ` · 첨두 ${(+c.peak).toLocaleString()}` : ''}`, tid: `flow.c${i}`, role: 'lbl.flow', lead: true }); }
+    const top = [...new Map(roads.filter((r) => r.name && lvOf(r) >= 3).sort((a, b) => a.r - b.r).map((r) => [r.name, r])).values()].slice(0, 5);
+    lab.push(...top.filter((r) => !cnt.some((c) => c.road.includes(r.name))).map((r, i) => { const p = r.pts[Math.floor(r.pts.length / 2)]; return { t: 'label', p, text: r.name, tid: `flow.n${i}`, role: 'lbl.road' }; }).filter((f) => inBox(f.p, E)));
+    L.push({ id: 'cnt', ko: '조사 교통량', feats: lab });
+    L.push(...siteLayer(ctx));
+    const F = frontage(ctx), fl = F.length ? F.map((r) => `${r.name || D().HW[r.hw] || r.hw}(${['', '국지', '국지', '집산', '보조 간선', '간선'][lvOf(r)]})`).slice(0, 3).join(' · ') : '확인 안 됨';
+    return {
+      status: 'ok', basis: cnt.length ? 'derived' : 'model', base: 'ghost', layers: L,
+      legend: [{ role: 'flow.5', ko: '간선(교통량 많음 추정)' }, { role: 'flow.4', ko: '보조 간선' }, { role: 'flow.3', ko: '집산' }, { role: 'flow.2', ko: '국지(주요)' }, { role: 'pt.iso', ko: '주요 교차점' }, ...(cnt.length ? [{ role: 'flow.cnt', ko: '조사 교통량 지점' }] : [])],
+      facts: [['접도 도로', fl], ['주요 교차점', `${xs.length}곳(범위 안)`], ['조사 교통량', cnt.length ? `${cnt.length}건 반영(이름이 맞는 도로의 굵기를 실측 등급으로)` : '없음 — 아래 ‘직접 조사 값’에 입력하면 반영']],
+      notes: ['선 굵기는 도로 위계로 정한 ‘상대 교통량 등급’ 추정이며 실제 교통량이 아닙니다. 교통량(대/일)을 입력한 도로는 그 값으로 등급을 바꿉니다(6만 이상 5 · 3만 4 · 1.5만 3 · 5천 2).'],
+      src: ['osm'], missing: cnt.length ? [] : ['실측 교통량(TOPIS·국가교통DB·현장 조사)'],
+    };
+  }
+
+  /* ── 21. 도시계획 · 개발계획 ── */
+  const LU_ROLE = (nm) => (/주거/.test(nm) ? 'pl.lu.res' : /상업/.test(nm) ? 'pl.lu.com' : /공업/.test(nm) ? 'pl.lu.ind' : /녹지/.test(nm) ? 'pl.lu.green' : /보전|관리|농림|자연환경/.test(nm) ? 'pl.lu.cons' : null);
+  const OSM_LU = { residential: 'pl.lu.res', commercial: 'pl.lu.com', retail: 'pl.lu.com', industrial: 'pl.lu.ind', railway: 'pl.lu.pub', education: 'pl.lu.pub', institutional: 'pl.lu.pub', military: 'pl.lu.pub', religious: 'pl.lu.pub', construction: 'pl.lu.cons', brownfield: 'pl.lu.cons', greenfield: 'pl.lu.green', recreation_ground: 'pl.lu.green' };
+  const DIRV = { 북: 0, 북동: 45, 동: 90, 남동: 135, 남: 180, 남서: 225, 서: 270, 북서: 315 };
+  function planning(ctx, o) {
+    const E = o.E, pl = ctx.plans ? ctx.plans() : null, devs = ((o.si && o.si.devs) || []).filter((d) => d.name);
+    const L = [], legend = [], facts = [], notes = [], missing = [];
+    const prj = (z) => (z.ll ? z.ll.map(([lo, la]) => ctx.P(lo, la)) : null);
+    // 용도지역(브이월드) 또는 OSM 토지이용(참고)
+    const zs = pl && pl.zoning && pl.zoning.length ? pl.zoning.map((z) => ({ ring: prj(z), name: z.name })).filter((z) => z.ring && G.near(z.ring, E, 50)) : [];
+    let luSrc = '';
+    if (zs.length) {
+      L.push({ id: 'zoning', ko: '용도지역', feats: zs.map((z) => ({ t: 'area', ring: z.ring, role: LU_ROLE(z.name) || 'pl.lu.pub' })) });
+      const seen = new Set(); for (const z of zs) { const r = LU_ROLE(z.name) || 'pl.lu.pub'; if (!seen.has(r)) { seen.add(r); legend.push({ role: r, ko: { 'pl.lu.res': '주거지역', 'pl.lu.com': '상업지역', 'pl.lu.ind': '공업지역', 'pl.lu.green': '녹지지역', 'pl.lu.cons': '관리·보전 등', 'pl.lu.pub': '기타 용도' }[r] }); } }
+      luSrc = '용도지역: 브이월드 도시계획(용도지역) 레이어';
+      const here = zs.filter((z) => ctx.site && G.inside([0, 0], z.ring)).map((z) => z.name);
+      facts.push(['대지 용도지역(지도)', here.length ? [...new Set(here)].join(' · ') : '확인 안 됨']);
+    } else if (ctx.osm && ctx.osm.landuse.length) {
+      const lu = ctx.osm.landuse.filter((x) => OSM_LU[x.kind] && G.near(x.ring, E, 50));
+      if (lu.length) {
+        L.push({ id: 'landuse', ko: '토지 이용(OSM, 참고)', feats: lu.map((x) => ({ t: 'area', ring: x.ring, role: OSM_LU[x.kind] })) });
+        const seen = new Set(); for (const x of lu) { const r = OSM_LU[x.kind]; if (!seen.has(r)) { seen.add(r); legend.push({ role: r, ko: { 'pl.lu.res': '주거 이용', 'pl.lu.com': '상업 이용', 'pl.lu.ind': '공업 이용', 'pl.lu.green': '녹지 이용', 'pl.lu.cons': '공사·나대지', 'pl.lu.pub': '공공·기타' }[r] + '(OSM)' }); } }
+        luSrc = '토지 이용: OpenStreetMap landuse(법정 용도지역 아님)';
+      }
+      missing.push('법정 용도지역 지도(브이월드 인증키로 [자료 받기])');
+    } else missing.push('용도지역·토지 이용');
+    // 지구단위계획 · 개발제한 · 개발행위허가제한
+    if (pl && pl.zones) {
+      const role = (z) => (/지구단위/.test(z.kind) ? 'pl.dupa' : /개발제한/.test(z.kind) ? 'pl.gb' : 'pl.restrict');
+      const zz = pl.zones.map((z) => ({ ...z, r2: prj(z) || z.ring })).filter((z) => G.near(z.r2, E, 50));
+      if (zz.length) {
+        L.push({ id: 'zones', ko: '도시계획 구역', feats: zz.flatMap((z, i) => [{ t: 'area', ring: z.r2, role: role(z) }, { t: 'label', p: G.centroid(z.r2), text: z.name.slice(0, 18), tid: `pl.z${i}`, role: 'lbl.pl' }]) });
+        for (const r of [...new Set(zz.map(role))]) legend.push({ role: r, ko: { 'pl.dupa': '지구단위계획구역', 'pl.gb': '개발제한구역', 'pl.restrict': '개발행위허가제한지역' }[r] });
+      }
+      const inZ = pl.zones.filter((z) => z.inside);
+      facts.push(['대지 포함 구역', inZ.length ? inZ.map((z) => z.kind).join(' · ') : '없음(조회한 레이어 기준)']);
+    } else missing.push('지구단위계획·개발제한구역(브이월드)');
+    // 직접 입력한 개발계획: 방향·거리로 표시
+    if (devs.length) {
+      const f = [];
+      devs.forEach((d, i) => {
+        const a = (DIRV[d.dir] ?? null), dist = +d.dist || 0; if (a == null || !dist) return;
+        const p = [Math.sin(a * Math.PI / 180) * dist, Math.cos(a * Math.PI / 180) * dist];
+        if (!inBox(p, E * 1.2)) return;
+        const q = [Math.max(-E, Math.min(E, p[0])), Math.max(-E, Math.min(E, p[1]))];
+        f.push({ t: 'arrow', pts: [ext([0, 0], q, 30), ext(q, [0, 0], 14)], role: 'pl.devArrow' }, { t: 'pt', p: q, role: 'pl.dev' }, { t: 'label', p: q, text: `${d.name}${d.status ? ` (${d.status})` : ''}`, tid: `pl.d${i}`, role: 'lbl.pl', lead: true });
+      });
+      if (f.length) { L.push({ id: 'devs', ko: '개발계획(입력)', feats: f }); legend.push({ role: 'pl.dev', ko: '개발계획(직접 입력, 위치는 방향·거리 개략)' }); }
+      facts.push(['입력한 개발계획', `${devs.length}건 — ${devs.slice(0, 2).map((d) => d.name).join(' · ')}`]);
+    }
+    if (!L.length) return none(missing.length ? missing : ['도시계획 자료'], ['브이월드 인증키가 있으면 [자료 받기]로 용도지역·지구단위계획구역을 함께 받습니다. 개발계획은 아래 ‘직접 조사 값’에 방향·거리로 넣으면 지도에 표시됩니다.']);
+    L.push(...siteLayer(ctx));
+    if (luSrc) notes.push(luSrc + '.');
+    notes.push('도시계획 구역 경계는 공개 지도 레이어(개략)이며, 확정은 토지이음 토지이용계획확인서로 하세요.');
+    return { status: missing.length ? 'partial' : 'ok', basis: 'data', base: 'ghost', layers: L, legend, facts, notes, src: ['osm'], missing };
+  }
+
+  /* ── 22. 보행 활력(종합 히트맵) ── */
+  function vitality(ctx, o, all) {
+    const E = o.E;
+    if (!ctx.osm) return none(['도로·시설(OpenStreetMap)']);
+    const W = walkNet(ctx); if (!W) return none(['보행 네트워크']);
+    const n = nGrid(E), cs = 2 * E / n;
+    const pois = ctx.osm.pois.filter((x) => inBox(x.p, E, 150));
+    const Kc = kde(pois.map((x) => [x.p[0], x.p[1], 1]), E, n, Math.max(50, E / 7));
+    // 교차점 밀도(보행망 연결성): 차수 3 이상 노드
+    const nodes = []; W.g.P.forEach((q, i) => { if (W.g.adj[i].length >= 3 && inBox(q, E, 100)) nodes.push([q[0], q[1], 1]); });
+    const Kn = kde(nodes, E, n, Math.max(40, E / 9));
+    const fT = netFrom(ctx, 'pt', [...ctx.osm.stations.filter((s) => inBox(s.p, E, 1200)).map((s) => s.p), ...ctx.osm.stops.filter((s) => inBox(s.p, E, 400)).map((s) => s.p)]);
+    const nrm = (a) => { let m = 0; for (const v of a) if (v > m) m = v; return m || 1; };
+    const mc = nrm(Kc.val), mn = nrm(Kn.val), val = new Float32Array(n * n);
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+      const q = [-E + (i + 0.5) * cs, -E + (j + 0.5) * cs], k = j * n + i;
+      const t = fT ? Math.max(0, 1 - fT(q) / WALK / 15) : 0;
+      val[k] = 0.4 * Kc.val[k] / mc + 0.35 * t + 0.25 * Kn.val[k] / mn;
+    }
+    const lv = (v) => (v < 0.12 ? 0 : v < 0.22 ? 1 : v < 0.32 ? 2 : v < 0.42 ? 3 : v < 0.54 ? 4 : v < 0.68 ? 5 : 6);
+    const L = [{ id: 'heat', ko: '보행 활력 지수', feats: heatCells(n, cs, E, val, lv, 'walk') }];
+    L.push(...siteLayer(ctx));
+    const at = (q) => { const i = Math.floor((q[0] + E) / cs), j = Math.floor((q[1] + E) / cs); return i >= 0 && j >= 0 && i < n && j < n ? val[j * n + i] : 0; };
+    const sorted = Array.from(val).sort((a, b) => a - b), v0 = at([0, 0]), rank = sorted.findIndex((v) => v >= v0) / sorted.length;
+    return {
+      status: 'ok', basis: 'model', base: 'ghost', layers: L,
+      legend: heatLegend('walk', ['낮음', '', '', '', '', '높음']).filter((x, i) => i === 0 || i === 3 || i === 5).map((x, i) => ({ ...x, ko: ['보행 활력 낮음', '보통', '높음'][i] })),
+      facts: [['대지 위치 지수', `${v0.toFixed(2)} (범위 안 상위 ${Math.max(1, Math.round((1 - rank) * 100))}%)`], ['구성', '시설 밀도 40% · 대중교통 접근 35% · 가로 연결성 25%']],
+      notes: ['상권 밀도·대중교통 접근 시간·교차점 밀도(가로망 촘촘함)를 0–1로 맞춰 가중합한 추정 지수입니다. 실제 유동인구가 아니며, 유동인구 조사값이 있으면 그것을 우선하세요.'],
+      src: ['osm'], missing: ['유동인구(서울 생활인구·현장 계수)'],
+    };
+  }
+
   const LIST = [
     { id: 'location', no: 1, cat: 'A', ko: '대지 위치', en: 'SITE LOCATION', color: 'site', fn: location, prefer: 'circle' },
     { id: 'context', no: 2, cat: 'A', ko: '현황', en: 'EXISTING CONTEXT', color: 'arch', fn: context, prefer: 'plan' },
@@ -759,15 +1023,20 @@ AP.SAAnalyses = (() => {
     { id: 'noise', no: 15, cat: 'D', ko: '소음', en: 'NOISE ANALYSIS', color: 'noise', fn: noise, prefer: 'plan' },
     { id: 'potential', no: 16, cat: 'D', ko: '대지 잠재력', en: 'SITE POTENTIAL', color: 'site', fn: potential, prefer: 'plan' },
     { id: 'strategy', no: 17, cat: 'D', ko: '건축 전략', en: 'ARCHITECTURAL STRATEGY', color: 'arch', fn: strategy, prefer: 'plan' },
+    { id: 'commerce', no: 18, cat: 'E', ko: '상권 밀도', en: 'COMMERCIAL DENSITY', color: 'com', fn: commerce, prefer: 'plan' },
+    { id: 'transitHeat', no: 19, cat: 'E', ko: '대중교통 접근 시간', en: 'TRANSIT ACCESS TIME', color: 'trans', fn: transitHeat, prefer: 'plan' },
+    { id: 'traffic', no: 20, cat: 'E', ko: '차량 교통 흐름', en: 'TRAFFIC FLOW', color: 'trans', fn: trafficFlow, prefer: 'plan', dyn: (o) => JSON.stringify(((o.si && o.si.traffic) || []).map((t) => [t.road, t.aadt, t.peak])) },
+    { id: 'planning', no: 21, cat: 'E', ko: '도시계획 · 개발계획', en: 'URBAN PLANNING', color: 'plan', fn: planning, prefer: 'plan', dyn: (o, ctx) => (ctx.plansAt ? ctx.plansAt() : '') + JSON.stringify(((o.si && o.si.devs) || []).map((d) => [d.name, d.dir, d.dist, d.status])) },
+    { id: 'vitality', no: 22, cat: 'E', ko: '보행 활력', en: 'STREET VITALITY', color: 'walk', fn: vitality, prefer: 'plan' },
   ];
-  const CATS = { A: '기본 대지 분석', B: '교통 · 접근성', C: '자연환경', D: '건축적 잠재력' };
+  const CATS = { A: '기본 대지 분석', B: '교통 · 접근성', C: '자연환경', D: '건축적 잠재력', E: '교통 · 상권 · 계획 도식' };
   const byId = (id) => LIST.find((x) => x.id === id);
 
   /* 실행: 결과는 ctx.memo에 범위·옵션별로 보관 */
   function run(ctx, id, o) {
-    const k = `an|${id}|${o.E}|${o.ci || ''}|${o.eye || ''}|${o.setback == null ? '' : o.setback}`;
+    const it = byId(id);
+    const k = `an|${id}|${o.E}|${o.ci || ''}|${o.eye || ''}|${o.setback == null ? '' : o.setback}${it && it.dyn ? '|' + it.dyn(o, ctx) : ''}`;
     return ctx.memo(k, () => {
-      const it = byId(id);
       try {
         const all = id === 'strategy' ? Object.fromEntries(['views', 'landscape', 'noise', 'wind', 'slope', 'hydrology'].map((x) => [x, run(ctx, x, o)])) : null;
         return it.fn(ctx, o, all);

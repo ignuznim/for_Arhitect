@@ -30,6 +30,7 @@ AP.SiteInfo = (() => {
     { id: 'LT_C_UPISUQ161', name: '지구단위계획구역' },
     { id: 'LT_C_UPISUQ171', name: '개발행위허가제한지역' },
     { id: 'LT_C_UD801', name: '개발제한구역' },
+    { id: 'LT_C_UQ111', name: '용도지역', zoning: true },
   ];
   const DEV_KIND = ['지구단위계획', '재개발·재건축(정비사업)', '도시계획시설(도로·공원 등)', '역세권·교통 사업', '대규모 개발사업', '공공시설', '기타'];
   const DEV_STATUS = ['구상·계획', '결정·고시', '사업 진행', '준공'];
@@ -209,7 +210,7 @@ out tags geom;`;
   async function fetchPlans(ll) {
     if (!AP.VWorld.key()) throw new Error('브이월드 인증키가 없습니다(설정 탭).');
     const bbox = AP.M3.llBox(ll, 800), P = projector(ll);
-    const out = [], errs = [];
+    const out = [], zoning = [], errs = [];
     for (const L of PLAN_LAYERS) {
       try {
         const feats = await AP.M3.vwLayer(L.id, bbox, 3);
@@ -219,14 +220,15 @@ out tags geom;`;
           for (const ring of AP.M3.ringsOf(f.geometry)) {
             const r = ring.map(([lo, la]) => P(lo, la));
             const inside = F.inside([0, 0], r);
-            out.push({ layer: L.id, kind: L.name, name: String(nm), ring: r, inside, dist: inside ? 0 : F.polyDist([0, 0], r) });
+            const z = { layer: L.id, kind: L.name, name: String(nm), ring: r, ll: ring, inside, dist: inside ? 0 : F.polyDist([0, 0], r) };
+            if (L.zoning) { if (zoning.length < 400) zoning.push(z); } else out.push(z);
           }
         }
       } catch (e) { errs.push(`${L.name}: ${e.message}`); }
     }
     if (errs.length === PLAN_LAYERS.length) throw new Error(errs[0]);
     out.sort((a, b) => a.dist - b.dist);
-    return { zones: out.slice(0, 60), errs };
+    return { zones: out.slice(0, 60), zoning, errs };
   }
 
   /* 3D 모형에서 받은 대지 경계·주변 건물·표고 */

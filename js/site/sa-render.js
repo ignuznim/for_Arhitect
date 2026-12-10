@@ -107,7 +107,7 @@ AP.SARender = (() => {
       'str.buffer': { stroke: c('noise', 0), sw: 7, op: 0.75 }, 'str.sun': { stroke: c('sun', 0), sw: 7, op: 0.75 }, 'str.wind': { stroke: c('wind', 0), sw: 7, op: 0.75 },
       'str.zone': { fill: tint(S, 0.88), pat: ['hatch', tint(S, 0.4)], stroke: S, sw: 0.9, dash: '4 2' },
       // 매스 스터디 · 동지 그늘(겹쳐 그리기)
-      'ov.sh1': { fill: '#cdd6e4', op: 0.8 }, 'ov.sh2': { fill: '#9fb1cd', op: 0.8 }, 'ov.sh3': { fill: '#6c86b0', op: 0.8 }, 'ov.sh4': { fill: '#3a5585', op: 0.8 },
+      'ov.sh1': { fill: '#cdd6e4', gop: 0.8 }, 'ov.sh2': { fill: '#9fb1cd', gop: 0.8 }, 'ov.sh3': { fill: '#6c86b0', gop: 0.8 }, 'ov.sh4': { fill: '#3a5585', gop: 0.8 },
       'ov.env1': { fill: tint(S, 0.8), op: 0.55 }, 'ov.env2': { fill: tint(S, 0.88), op: 0.55 }, 'ov.env3': { fill: tint(S, 0.95), op: 0.55 },
       'ov.m1': { fill: '#ebe6df', stroke: '#ebe6df', sw: 0.2 }, 'ov.m2': { fill: '#d3ccc2', stroke: '#d3ccc2', sw: 0.2 }, 'ov.m3': { fill: '#aea598', stroke: '#aea598', sw: 0.2 }, 'ov.m4': { fill: '#7f776c', stroke: '#7f776c', sw: 0.2 },
       'ov.fp': { fill: 'none', stroke: S, sw: 1.4 },
@@ -126,7 +126,7 @@ AP.SARender = (() => {
     let s = R[role];
     if (!s && grp === 'use') s = { fill: T.use[role.split('.')[1]] || '#e3e0da', stroke: '#ffffff', sw: 0.35 };
     // 히트맵 칸: heat.<범주>.<1~6>  — 옅은 색에서 진한 색으로(같은 색상 계열, 채도 낮게)
-    if (!s && grp === 'heat') { const [, k2, lv] = role.split('.'); const base = C[k2] || C.trans, t = [0.9, 0.78, 0.62, 0.45, 0.25, 0][Math.max(0, Math.min(5, +lv - 1))]; s = { fill: +lv >= 6 ? shade(base, 0.15) : tint(base, t), op: 0.88 }; }
+    if (!s && grp === 'heat') { const [, k2, lv] = role.split('.'); const base = C[k2] || C.trans, t = [0.9, 0.78, 0.62, 0.45, 0.25, 0][Math.max(0, Math.min(5, +lv - 1))]; s = { fill: +lv >= 6 ? shade(base, 0.15) : tint(base, t), gop: 0.85 }; }
     // 교통량 흐름 선: flow.<1~5> — 굵기는 추정 교통량 등급, 실제 폭 아님
     if (!s && grp === 'flow') { const lv = +role.split('.')[1]; s = { stroke: tint(C.trans, [0.6, 0.42, 0.25, 0.08, 0][lv - 1] ?? 0.5), sw: [1, 2, 3.4, 5, 7][lv - 1] || 1, cap: 'round' }; }
     if (!s) s = { stroke: ink, sw: 0.8 };
