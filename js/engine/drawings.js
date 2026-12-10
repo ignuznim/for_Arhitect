@@ -254,5 +254,12 @@ AP.Drawings = (() => {
     </section>`);
   }
 
-  return { DISC, STAGES, STATUS, PURPOSE, SIZES, state, standard, addStandard, sort, issue, unissue, lastIssue, toCSV, listSheet, overviewSheet, transmittal };
+  /* 다른 탭의 A3 보드(대지 분석 등) — 표제란이 붙은 한 장 */
+  function board(p, title, no, body, css = '') {
+    const d = state(p);
+    return page(`${p.name} ${title}`, `<style>${css}</style><section class="sheet"><div class="frame"><div class="body">
+      <h1>${esc(title)}</h1>${body}</div>${titleBlock(p, d, no, title, 'NONE')}</div></section>`);
+  }
+
+  return { board, DISC, STAGES, STATUS, PURPOSE, SIZES, state, standard, addStandard, sort, issue, unissue, lastIssue, toCSV, listSheet, overviewSheet, transmittal };
 })();

@@ -85,7 +85,7 @@
     $('#pageTitle').textContent = state.tab === 'report' ? '법규 검토 보고서' : nav ? nav.textContent.replace(nav.querySelector('i').textContent, '') : '';
     $('#ctx').innerHTML = contextBar(p);
     const view = $('#view');
-    const fn = { project: viewProject, site: viewSite, model: viewModel, review: viewReview, report: viewReport, schedule: viewSchedule, checklist: viewChecklist, records: viewRecords, drawings: viewDrawings, lawdb: viewLawDB, settings: viewSettings }[state.tab];
+    const fn = { project: viewProject, site: viewSite, model: viewModel, review: viewReview, report: viewReport, schedule: viewSchedule, checklist: viewChecklist, records: viewRecords, drawings: viewDrawings, siteinfo: viewMod, parking: viewMod, program: viewMod, lawdb: viewLawDB, settings: viewSettings }[state.tab];
     view.innerHTML = fn(p);
     document.body.classList.toggle('tab-model', state.tab === 'model');
     if (state.focusAddr) {
@@ -94,6 +94,7 @@
       if (ai) { ai.focus(); ai.setSelectionRange(ai.value.length, ai.value.length); }
     }
     if (state.tab === 'model') mountModel(p); else if (AP.Site3D) AP.Site3D.unmount();
+    if (MODS[state.tab] && AP[MODS[state.tab]]) AP[MODS[state.tab]].mount($('#modroot'), p, modCtx);
     document.body.classList.toggle('report-mode', state.tab === 'report');
   }
 
@@ -106,6 +107,11 @@
       + item('대지면적', s.siteArea ? `${fmt(AP.num(s.siteArea))} ㎡` : '', 'num')
       + item('법규 기준일', `${esc(AP.Law.baseDate(p))} <small>${p.law.mode === 'fixed' ? '고정' : '최신'}</small>`, 'num');
   }
+
+  /* 대지 분석 · 주차 계획 · 평면 구성 — 각 모듈이 #modroot 안을 직접 그리고 이벤트를 처리 */
+  const MODS = { siteinfo: 'SiteInfo', parking: 'Parking', program: 'Program' };
+  function viewMod() { return '<div id="modroot" class="modroot"></div>'; }
+  const modCtx = { current: () => current(), save: (p) => save(p), toast: (m) => toast(m), openSheet: (h) => openSheet(h), render: () => render() };
 
   /* 대지 3D 모형 (js/model/site3d.js — 처음 열 때 불러옴) */
   function viewModel() {

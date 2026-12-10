@@ -462,5 +462,5 @@ AP.M3 = (() => {
   const store = (id, v) => tx('readwrite', (s) => s.put(v, id));
   const remove = (id) => tx('readwrite', (s) => s.delete(id));
 
-  return { CATS, catById, classify, USES, useOf, sun, fetchVWorld, fetchDEM, sheetsFor, sheet5000, sitePoint, center, prepare, terrain, contoursFromGrid, unzip, centroid, bounds, pointIn, load, store, remove };
+  return { CATS, catById, classify, USES, useOf, sun, vwLayer, ringsOf, llBox, fetchVWorld, fetchDEM, sheetsFor, sheet5000, sitePoint, center, prepare, terrain, contoursFromGrid, unzip, centroid, bounds, pointIn, load, store, remove };
 })();
