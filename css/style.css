@@ -179,6 +179,7 @@ textarea { width: 100%; height: auto; padding: 8px; font-family: var(--mono); fo
 .tbl tbody tr:hover td { background: #fafbfc; }
 .tbl td select, .tbl td input { height: 28px; }
 .tbl tr.hl td { background: var(--sel); }
+.tbl tr.sub td { background: var(--bg2, rgba(127,127,127,.08)); padding-top: 8px; }
 .tbl tr.stale td { background: var(--err-bg); }
 .tbl.small td { font-size: 12px; }
 .tbl.uses { max-width: 760px; }

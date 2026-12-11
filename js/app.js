@@ -52,6 +52,21 @@
   }
 
   /* ── 공통 위젯 ────────────────────────────── */
+  /* 건폐율·용적률 표: 용도지역별 상한 후보와 최솟값 */
+  const densityRows = (d) => {
+    const multi = (d.parts || []).length > 1;
+    const cell = (v, min, extra = '') => (v == null ? '<span class="muted">DB 미수록</span>' : v === min ? `<b>${extra}${fmt(v)}%</b>` : `${extra}${fmt(v)}%`);
+    return (d.parts || []).map((z) => {
+      const ind = multi ? '└ ' : '';
+      const cls = multi ? ' class="small"' : '';
+      return `${multi ? `<tr class="sub"><td colspan="3"><b>${esc(z.name)}</b> ${fmt(z.area)}㎡</td></tr>` : ''}
+        <tr><td${cls}>${ind}국토계획법 제77·78조(법률)</td><td${cls}>${cell(z.actBcr, z.bcr)}</td><td${cls}>${cell(z.actFar, z.far)}</td></tr>
+        <tr><td${cls}>${ind}국토계획법 시행령 제84·85조</td><td${cls}>${cell(z.law.bcr, z.bcr)}</td><td${cls}>${z.law.farMax === z.far ? `<b>${fmt(z.law.farMin)}~${fmt(z.law.farMax)}%</b>` : `${fmt(z.law.farMin)}~${fmt(z.law.farMax)}%`}</td></tr>
+        <tr><td${cls}>${ind}조례 (${esc(z.ordSource || d.urbanOrdinance || '미선택')})</td><td${cls}>${cell(z.ordBcr, z.bcr)}</td><td${cls}>${cell(z.ordFar, z.far)}</td></tr>
+        ${z.dupaBcr != null || z.dupaFar != null ? `<tr><td${cls}>${ind}지구단위계획(입력값)</td><td${cls}>${z.dupaBcr != null ? cell(z.dupaBcr, z.bcr) : '-'}</td><td${cls}>${z.dupaFar != null ? cell(z.dupaFar, z.far) : '-'}</td></tr>` : ''}
+        ${multi ? `<tr><td class="small">${ind}<b>최솟값</b>${d.mode === 'each' ? ' · 부분 최대 규모' : ''}</td><td class="small"><b>${fmt(z.bcr)}%</b>${d.mode === 'each' ? ` · ${fmt(z.maxBA)}㎡` : ''}</td><td class="small"><b>${fmt(z.far)}%</b>${d.mode === 'each' ? ` · ${fmt(z.maxGFA)}㎡` : ''}</td></tr>` : ''}`;
+    }).join('');
+  };
   const input = (p, path, opt = {}) => {
     const v = getPath(p, path) ?? '';
     return `<label class="fld ${opt.cls || ''}"><span>${esc(opt.label)}</span>
@@ -217,7 +232,7 @@
           ${AP.REGIONS.map((r) => `<option value="${r.id}" ${s.region === r.id ? 'selected' : ''}>${r.name}</option>`).join('')}</select></label>
         <label class="fld"><span>기초 지자체(시·군·구)</span><select data-bind="site.sigungu" ${(AP.SIGUNGU[s.region] || []).length ? '' : 'disabled'}><option value="">${s.region === 'sejong' ? '해당 없음(단층제)' : '선택'}</option>
           ${(AP.SIGUNGU[s.region] || []).map((n) => `<option ${s.sigungu === n ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
-        <label class="fld"><span>용도지역${(s.zones || []).length > 1 ? ' <i class="tag">필지별 · 가중평균</i>' : ''}</span><select data-bind="site.zone" ${(s.parcels || []).length > 1 ? 'disabled title="필지별 용도지역은 위 대지 구성 표에서 정합니다"' : ''}><option value="">선택</option>
+        <label class="fld"><span>용도지역${(s.zones || []).length > 1 ? ' <i class="tag">필지별 · 제84조</i>' : ''}</span><select data-bind="site.zone" ${(s.parcels || []).length > 1 ? 'disabled title="필지별 용도지역은 위 대지 구성 표에서 정합니다"' : ''}><option value="">선택</option>
           ${AP.ZONES.map((z) => `<option value="${z.code}" ${s.zone === z.code ? 'selected' : ''}>${z.name}</option>`).join('')}</select></label>
         ${input(p, 'site.siteArea', { label: (s.parcels || []).length ? '대지면적(필지 합계 − 제척)' : '대지면적', unit: '㎡', type: 'number' })}
         ${input(p, 'site.landCategory', { label: '지목', ph: '대, 전, 답, 임야…' })}
@@ -231,6 +246,7 @@
         ${input(p, 'site.dupaBcr', { label: '건폐율(결정)', unit: '%', type: 'number' })}
         ${input(p, 'site.dupaFar', { label: '적용 용적률(기준/허용)', unit: '%', type: 'number' })}
         <label class="chk"><input type="checkbox" data-bind="site.dupaChange" ${s.dupaChange ? 'checked' : ''}> 지구단위계획 변경 필요</label></div></div>` : ''}
+      ${(s.zones || []).length > 1 && (s.zones || []).some((z) => (AP.zoneByCode(z.zone) || {}).group === '상업') ? `<label class="chk"><input type="checkbox" data-bind="site.stripCommercial" ${s.stripCommercial ? 'checked' : ''}> 도로변에 띠 모양으로 지정된 상업지역에 걸침 <span class="small muted">(국토계획법 시행령 제94조: 가중평균 기준 660㎡)</span></label>` : ''}
     </section>
 
     <section class="card">
@@ -344,14 +360,12 @@
       <table class="tbl">
         <thead><tr><th></th><th>건폐율</th><th>용적률</th></tr></thead>
         <tbody>
-          <tr><td>국토계획법 시행령 상한</td><td>${fmt(d.lawBcr)}%</td><td>${fmt(d.lawFarMin)}~${fmt(d.lawFarMax)}%</td></tr>
-          <tr><td>조례 (${esc(d.ordSource || d.urbanOrdinance || '미선택')})</td><td>${d.ordBcr != null ? fmt(d.ordBcr) + '%' : '<span class="muted">DB 미수록</span>'}</td><td>${d.ordFar != null ? fmt(d.ordFar) + '%' : '<span class="muted">DB 미수록</span>'}</td></tr>
-          ${(d.parts || []).map((z) => `<tr><td class="small">└ ${esc(z.name)} ${fmt(z.area)}㎡</td><td class="small">${fmt(z.bcr)}%</td><td class="small">${fmt(z.far)}%</td></tr>`).join('')}
-          <tr class="hl"><td><b>적용</b> <span class="small muted">${esc(d.basis || '')}</span></td><td><b>${fmt(d.bcr)}%</b>${d.userBcr ? ' <b class="badge cus">수정</b>' : ''}</td><td><b>${fmt(d.far)}%</b>${d.userFar ? ' <b class="badge cus">수정</b>' : ''}</td></tr>
+          ${densityRows(d)}
+          <tr class="hl"><td><b>적용${d.mode === 'avg' ? ' (가중평균)' : d.mode === 'each' ? ' (환산)' : ''}</b> <span class="small muted">${esc(d.basis || '')}</span></td><td><b>${fmt(d.bcr)}%</b>${d.userBcr ? ' <b class="badge cus">수정</b>' : ''}</td><td><b>${fmt(d.far)}%</b>${d.userFar ? ' <b class="badge cus">수정</b>' : ''}</td></tr>
           <tr><td>최대 규모</td><td>건축면적 ${fmt(d.maxBuildingArea)} ㎡</td><td>지상 연면적 ${fmt(d.maxGfaAbove)} ㎡</td></tr>
         </tbody>
       </table>
-      <p class="small muted">완화 규정(공개공지, 기부채납, 지구단위계획 인센티브 등)은 반영되지 않았습니다.</p>
+      <p class="small muted">적용값 = 국토계획법(법률)·시행령·조례·지구단위계획 상한 중 가장 작은 값(굵게 표시). 완화 규정(공개공지, 기부채납, 지구단위계획 인센티브 등)은 반영되지 않았습니다.</p>
     </section>
     <section class="card">
       <h3>3. 검토 규모</h3>

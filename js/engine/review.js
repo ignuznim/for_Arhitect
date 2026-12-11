@@ -24,58 +24,84 @@ AP.Review = {
     const urbanOrd = ords.find((o) => o.kind === 'urban');
     d.urbanOrdinance = urbanOrd ? urbanOrd.name : '';
     if (zone) {
-      /* 용도지역 하나의 상한 */
+      /* 용도지역 하나에 걸리는 상한 후보 — 적용값은 그중 가장 작은 값 */
+      const ACT = { 주거: [70, 500], 상업: [90, 1500], 공업: [70, 400], 녹지: [20, 100], 농림: [20, 80], 자연환경보전: [20, 80] };
+      const actCap = (z) => (z.code === 'MPL' ? [40, 100] : z.group === '관리' ? [20, 80] : ACT[z.group] || [null, null]);
+      const dupaOn = s.flags.includes('dupa');
+      const dB = dupaOn ? num(s.dupaBcr) : null, dF = dupaOn ? num(s.dupaFar) : null;
       const limits = (code) => {
-        const lw = val('zoning.law')[code];
+        const z = AP.zoneByCode(code), lw = val('zoning.law')[code], [aB, aF] = actCap(z);
         let ob = null, of = null, os = null;
         if (s.region === 'seoul') {
           const t = val('zoning.seoul')[code];
           if (t) { ob = t.bcr; of = t.far; os = '서울특별시 도시계획 조례'; }
         }
-        return { law: lw, ordBcr: ob, ordFar: of, ordSource: os, bcr: ob ?? lw.bcr, far: of ?? lw.farMax };
+        const cands = (k) => [
+          { src: '국토계획법 제77·78조', short: '법률', v: k === 'bcr' ? aB : aF },
+          { src: '국토계획법 시행령 제84·85조', short: '시행령', v: k === 'bcr' ? lw.bcr : lw.farMax },
+          { src: os || '도시계획 조례', short: '조례', v: k === 'bcr' ? ob : of },
+          { src: '지구단위계획', short: '지구단위', v: k === 'bcr' ? dB : dF },
+        ].filter((c) => c.v != null);
+        const pick = (k) => { const c = cands(k); const m = Math.min(...c.map((x) => x.v)); return { v: m, by: c.filter((x) => x.v === m).map((x) => x.short) }; };
+        const b = pick('bcr'), f = pick('far');
+        return { zone: code, name: z.name, group: z.group, actBcr: aB, actFar: aF, law: lw, ordBcr: ob, ordFar: of, ordSource: os,
+          dupaBcr: dB, dupaFar: dF, bcr: b.v, far: f.v, bcrBy: b.by, farBy: f.by };
       };
       const main = limits(zone.code);
-      let law = main.law;
-      d.lawBcr = law.bcr; d.lawFarMin = law.farMin; d.lawFarMax = law.farMax;
-      const { ordBcr, ordFar, ordSource } = main;
-      d.ordBcr = ordBcr; d.ordFar = ordFar; d.ordSource = ordSource;
-      let aBcr = main.bcr, aFar = main.far;
-      let aBasis = ordSource ? `${ordSource} 상한` : '국토계획법 시행령 상한';
-      // 여러 용도지역에 걸친 대지(필지 합침): 면적 가중평균 — 국토계획법 제84조
+      d.lawBcr = main.law.bcr; d.lawFarMin = main.law.farMin; d.lawFarMax = main.law.farMax;
+      d.ordBcr = main.ordBcr; d.ordFar = main.ordFar; d.ordSource = main.ordSource;
       const parts = (s.zones || []).filter((z) => AP.zoneByCode(z.zone) && num(z.area) > 0);
+      let rows, mode = 'single', aBcr, aFar, aBasis, rawB = null, rawF = null;
       if (parts.length > 1) {
-        const tot = parts.reduce((a, z) => a + num(z.area), 0);
-        d.parts = parts.map((z) => { const L = limits(z.zone); return { zone: z.zone, name: AP.zoneByCode(z.zone).name, area: num(z.area), bcr: L.bcr, far: L.far, lawBcr: L.law.bcr, lawFar: L.law.farMax }; });
-        const w = (k) => round(d.parts.reduce((a, z) => a + z[k] * z.area, 0) / tot, 2);
-        aBcr = w('bcr'); aFar = w('far');
-        law = { bcr: w('lawBcr'), farMax: w('lawFar'), farMin: law.farMin };
-        d.lawBcr = law.bcr; d.lawFarMax = law.farMax;
-        const small = Math.min(...d.parts.map((z) => z.area));
-        aBasis = `용도지역 ${d.parts.length}개 면적 가중평균(국토계획법 제84조)${ordSource ? ' · 조례 상한' : ''}`;
-        out.notes.push(small <= 330
-          ? `대지가 ${d.parts.map((z) => `${z.name} ${z.area}㎡`).join(', ')}에 걸칩니다. 가장 작은 부분이 330㎡ 이하 — 건폐율·용적률은 가중평균, 그 밖의 건축 제한은 가장 넓은 ${zone.name} 기준(국토계획법 제84조 제1항).`
-          : `대지가 ${d.parts.map((z) => `${z.name} ${z.area}㎡`).join(', ')}에 걸칩니다. 가장 작은 부분이 330㎡를 넘어 건폐율·용적률은 가중평균으로 총량을 보되, 각 부분에 해당 용도지역의 건축 제한(용도·높이 등)이 따로 적용됩니다(국토계획법 제84조).`);
+        rows = parts.map((z) => Object.assign(limits(z.zone), { area: num(z.area) }));
+        const tot = rows.reduce((a, z) => a + z.area, 0);
+        const sorted = rows.slice().sort((a, b) => a.area - b.area), smallest = sorted[0];
+        const strip = !!s.stripCommercial && rows.some((z) => z.group === '상업');
+        const th = strip ? 660 : 330;
+        const green = rows.some((z) => z.group === '녹지');
+        const greenExempt = green && smallest.group === '녹지' && smallest.area <= th && rows.filter((z) => z.group === '녹지').length === 1;
+        mode = smallest.area <= th && !(green && !greenExempt) ? 'avg' : 'each';
+        rows.forEach((z) => { z.maxBA = round(z.area * z.bcr / 100); z.maxGFA = round(z.area * z.far / 100); });
+        rawB = rows.reduce((a, z) => a + z.bcr * z.area, 0) / tot; rawF = rows.reduce((a, z) => a + z.far * z.area, 0) / tot;
+        aBcr = round(rawB, 2); aFar = round(rawF, 2);
+        const list = rows.map((z) => `${z.name} ${z.area}㎡`).join(', ');
+        if (mode === 'avg') {
+          aBasis = `용도지역별 최소 상한의 면적 가중평균(국토계획법 제84조 제1항)`;
+          out.notes.push(`대지가 ${list}에 걸칩니다. 가장 작은 부분(${smallest.name} ${smallest.area}㎡)이 ${th}㎡ 이하${strip ? '(도로변 띠 모양 상업지역 기준 660㎡)' : ''} — 건폐율·용적률은 각 부분 상한의 면적 가중평균, 그 밖의 건축 제한은 가장 넓은 부분의 용도지역 기준(국토계획법 제84조 제1항).`);
+        } else {
+          aBasis = '용도지역별 각각 적용 — 합계를 대지 전체로 환산(국토계획법 제84조)';
+          out.notes.push(green && !greenExempt
+            ? `대지가 녹지지역과 다른 용도지역에 걸칩니다(${list}). 각 부분에 해당 용도지역의 건폐율·용적률과 건축 제한을 각각 적용합니다(국토계획법 제84조 제3항). 표의 부분별 최대 규모를 넘지 않게 배치하세요.`
+            : `대지가 ${list}에 걸치고 가장 작은 부분이 ${th}㎡를 넘습니다${strip ? '(도로변 띠 모양 상업지역 기준 660㎡)' : ''}. 가중평균이 아니라 각 부분에 해당 용도지역의 건폐율·용적률을 각각 적용합니다(국토계획법 제84조 제1항). 적용 %는 부분별 최대 규모 합계를 대지 전체로 환산한 값입니다.`);
+        }
+        if (s.flags.includes('altitude'))
+          out.notes.push('대지 일부가 고도지구에 걸치면 건축물 전부에 고도지구의 높이 제한이 적용됩니다(국토계획법 제84조 제2항).');
+        d.threshold = th; d.strip = strip; d.hasCommercial = rows.some((z) => z.group === '상업');
+      } else {
+        rows = [Object.assign(main, { area: siteArea })];
+        aBcr = main.bcr; aFar = main.far;
+        const by = (a) => a.join('·');
+        aBasis = `상한 중 최솟값 — 건폐율 ${by(main.bcrBy)}, 용적률 ${by(main.farBy)}`;
       }
-      if (s.flags.includes('dupa') && (num(s.dupaBcr) != null || num(s.dupaFar) != null)) {
-        if (num(s.dupaBcr) != null) aBcr = num(s.dupaBcr);
-        if (num(s.dupaFar) != null) aFar = num(s.dupaFar);
-        aBasis = '지구단위계획(입력값)';
-      }
+      d.parts = rows; d.mode = mode;
+      d.minBcr = aBcr; d.minFar = aFar;
       d.autoBcr = aBcr; d.autoFar = aFar; d.autoBasis = aBasis;
       // 사용자 수정값 (구버전 호환: site.ordBcr/ordFar)
       const uBcr = num(p.bcr) ?? num(s.ordBcr), uFar = num(p.far) ?? num(s.ordFar);
       d.bcr = uBcr ?? aBcr; d.far = uFar ?? aFar;
       d.userBcr = uBcr != null; d.userFar = uFar != null;
       d.basis = d.userBcr || d.userFar ? `사용자 수정 (자동값: ${aBasis})` : aBasis;
-      if (!ordSource && !d.userBcr && !d.userFar)
-        out.warnings.push(`건폐율·용적률을 국토계획법 상한으로 적용했습니다. ${d.urbanOrdinance || '해당 시·군 도시계획조례'}의 값을 확인해 수정하세요.`);
-      if (d.bcr > law.bcr) out.warnings.push(`적용 건폐율 ${d.bcr}%가 법령 상한 ${law.bcr}%를 초과합니다(완화 근거 확인).`);
-      if (d.far > law.farMax) out.warnings.push(`적용 용적률 ${d.far}%가 법령 상한 ${law.farMax}%를 초과합니다(완화 근거 확인).`);
-      if (s.flags.includes('dupa') && num(s.dupaBcr) == null && num(s.dupaFar) == null)
-        out.warnings.push('지구단위계획구역입니다. 결정도서의 건폐율·용적률을 대지 탭에 입력하면 우선 적용됩니다.');
+      if (!main.ordSource && !d.userBcr && !d.userFar)
+        out.warnings.push(`${d.urbanOrdinance || '해당 시·군 도시계획조례'}의 건폐율·용적률이 DB에 없어 국토계획법 시행령 상한까지만 비교했습니다. 조례 값이 더 작으면 그 값으로 수정하세요.`);
+      if (d.userBcr && d.bcr > aBcr) out.warnings.push(`입력한 건폐율 ${d.bcr}%가 법규 상한 중 최솟값 ${aBcr}%를 초과합니다(완화 근거 확인).`);
+      if (d.userFar && d.far > aFar) out.warnings.push(`입력한 용적률 ${d.far}%가 법규 상한 중 최솟값 ${aFar}%를 초과합니다(완화 근거 확인).`);
+      if (dupaOn && dB == null && dF == null)
+        out.warnings.push('지구단위계획구역입니다. 결정도서의 건폐율·용적률을 대지 탭에 입력하면 상한 후보에 포함됩니다.');
+      if (dupaOn && (dB != null || dF != null))
+        out.notes.push('지구단위계획 결정값을 상한 후보에 넣어 가장 작은 값을 적용했습니다. 인센티브로 조례보다 완화된 값이 결정된 경우에는 건폐율·용적률을 직접 수정하세요(국토계획법 제52조 제3항).');
       if (siteArea) {
-        d.maxBuildingArea = round(siteArea * d.bcr / 100);
-        d.maxGfaAbove = round(siteArea * d.far / 100);
+        d.maxBuildingArea = round(siteArea * (d.userBcr ? d.bcr : rawB ?? d.bcr) / 100);
+        d.maxGfaAbove = round(siteArea * (d.userFar ? d.far : rawF ?? d.far) / 100);
       }
     }
     out.density = d;
