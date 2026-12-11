@@ -432,8 +432,9 @@ AP.SiteGeo = (() => {
     <section class="card">
       <div class="row gap wrap"><h2 class="grow">대지 구성 · 대지경계선</h2>
         ${L.some((x) => !x.ring) && caps.vworld ? '<button data-sg="geom">필지 경계 불러오기</button>' : ''}
-        <button data-sg="add-manual">＋ 필지 직접 추가</button></div>
-      <p class="small muted">위에서 주소를 검색해 고를 때마다 필지가 추가됩니다. 여러 필지를 합쳐 하나의 대지로 검토·계획하고, 지적 경계를 합쳐 대지경계선을 그립니다. 일부 제척 면적은 필지별로 입력하세요.</p>
+        <button data-sg="add-manual">＋ 필지 직접 추가</button>
+        ${L.length ? `<button data-sg="del-all" class="ghost" title="대지 구성의 필지를 모두 지웁니다">모두 삭제${L.length > 1 ? ` (${L.length})` : ''}</button>` : ''}</div>
+      <p class="small muted">위에서 지금 대지와 맞닿은(250m 안) 필지를 검색해 고르면 여기에 추가되고, 멀리 떨어진 주소를 고르면 새 대지로 바뀝니다. 여러 필지를 합쳐 하나의 대지로 검토·계획하고, 지적 경계를 합쳐 대지경계선을 그립니다. 일부 제척 면적은 필지별로 입력하세요.</p>
       ${L.length ? `<table class="tbl sg-tbl"><thead><tr><th>포함</th><th>#</th><th>지번 · 도로명</th><th>지목</th><th class="num">면적(㎡)</th><th>용도지역</th><th>지역·지구</th><th class="num">제척(㎡)</th><th>경계</th><th></th></tr></thead><tbody>
         ${L.map((x, i) => `<tr class="${inc(x) ? '' : 'off'}">
           <td><input type="checkbox" data-sg-p="${x.id}" data-k="include" ${inc(x) ? 'checked' : ''}></td><td>${i + 1}</td>
@@ -491,6 +492,15 @@ AP.SiteGeo = (() => {
 
   /* ── 이벤트 ─────────────────────────────────── */
   const cur = () => ctx.current();
+  /* 필지를 모두 지울 때: 필지에서 가져온 값도 함께 지운다(이전 대지의 법규가 남지 않게) */
+  function clearAll(p) {
+    const s = p.site;
+    s.parcels = [];
+    Object.assign(s, { zone: '', zones: [], pnu: '', pnus: [], jibun: '', landCategory: '', landUseRaw: [], siteArea: '', cadArea: 0, exclArea: 0, lon: null, lat: null, lookupAt: '' });
+    const auto = s.flagsAuto || [];
+    s.flags = (s.flags || []).filter((f) => !auto.includes(f)); s.flagsAuto = [];
+    if (AP._state) AP._state.msg = '';
+  }
   function commit(p, msg) { sync(p); ctx.save(p); if (msg) ctx.toast(msg); ctx.render(); }
 
   async function fetchGeom(p) {
@@ -518,7 +528,11 @@ AP.SiteGeo = (() => {
     const b = e.target.closest('[data-sg]');
     if (!b || !ctx) return;
     const p = cur(), act = b.dataset.sg;
-    if (act === 'del') { p.site.parcels = list(p).filter((x) => x.id !== b.dataset.id); return commit(p); }
+    if (act === 'del') { p.site.parcels = list(p).filter((x) => x.id !== b.dataset.id); if (!p.site.parcels.length) clearAll(p); return commit(p); }
+    if (act === 'del-all') {
+      if (!confirm(`대지 구성의 필지 ${list(p).length}개를 모두 지울까요? 필지에서 가져온 용도지역·지역지구·대지면적·위치도 함께 지웁니다.`)) return;
+      clearAll(p); return commit(p, '필지를 모두 지웠습니다. 위에서 주소를 다시 검색하세요.');
+    }
     if (act === 'add-manual') { list(p).push({ id: uid(), jibun: '', area: '', zone: p.site.zone || '', flags: [], landUse: [], include: true, excl: '', ring: null }); return commit(p); }
     if (act === 'geom') return fetchGeom(p);
     if (act === 'plan-del') { delete p.site.planB; return commit(p, '계획 대지경계를 지웠습니다. 지적 경계로 계획합니다.'); }

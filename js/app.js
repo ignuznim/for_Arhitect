@@ -192,14 +192,15 @@
     <section class="card">
       <h2>대지 위치</h2>
       <div class="row gap align-end">
-        ${input(p, 'site.address', { label: (s.parcels || []).length ? '필지 추가 — 다른 주소(도로명 또는 지번)를 검색하세요' : '주소(도로명 또는 지번) — Enter로 검색', cls: 'grow', ph: '예: 마포구 월드컵북로 396 또는 상암동 1601' })}
+        ${input(p, 'site.address', { label: (s.parcels || []).length ? '주소 검색 — 다른 곳이면 새 대지로 바뀌고, 맞닿은 필지(250m 안)면 대지 구성에 추가됩니다' : '주소(도로명 또는 지번) — Enter로 검색', cls: 'grow', ph: '예: 마포구 월드컵북로 396 또는 상암동 1601' })}
         <button class="primary" data-act="lookup">주소 조회</button>
+        ${(s.parcels || []).length ? '<button data-act="site-new" title="지금 대지의 필지·용도지역·지역지구를 지우고 새 주소로 시작합니다">새 대지로 시작</button>' : ''}
         <a class="btn" href="https://www.eum.go.kr/web/am/amMain.jsp" target="_blank" rel="noopener">토지이음 열기 ↗</a>
       </div>
       ${state.addrResults.length ? `<ul class="addr-drop" role="listbox">${state.addrResults.map((a, i) => `<li class="${i === state.addrSel ? 'on' : ''}" data-act-li="pick-addr" data-i="${i}" role="option">
         <div><i class="tag">도로명</i>${a.road ? esc(a.road) : '<span class="muted">-</span>'}${a.bldg ? ` <span class="muted">(${esc(a.bldg)})</span>` : ''}</div>
         <div><i class="tag">지번</i>${a.parcel ? esc(a.parcel) : '<span class="muted">-</span>'}</div></li>`).join('')}</ul>
-        <p class="small muted">↑↓로 고르고 Enter, 또는 클릭해서 필지를 선택하세요${(s.parcels || []).length ? ' — 고른 필지는 대지 구성에 <b>추가</b>됩니다' : ''}. Esc로 닫습니다.</p>` : ''}
+        <p class="small muted">↑↓로 고르고 Enter, 또는 클릭해서 필지를 선택하세요${(s.parcels || []).length ? (state.addMode === 'new' ? ' — 고른 필지로 <b>새 대지</b>를 시작합니다' : ' — 지금 대지와 250m 안이면 대지 구성에 <b>추가</b>, 더 멀면 <b>새 대지</b>로 바뀝니다') : ''}. Esc로 닫습니다.</p>` : ''}
       <p class="muted small">${caps.vworld ? '브이월드 API 연결됨 — 주소 조회 시 용도지역·지역지구·대지면적을 자동 입력합니다.'
         : '자동 조회를 쓰려면 <b>법규 DB → 연결 설정</b>에 브이월드 인증키를 입력하세요. 지금은 아래 항목을 직접 입력하는 <b>수동 모드</b>입니다.'}
         ${state.msg ? `<br><b>${esc(state.msg)}</b>` : ''}</p>
@@ -1014,6 +1015,10 @@
       case 'delete': if (confirm(`'${p.name}' 프로젝트를 삭제할까요?`)) { AP.Store.deleteProject(p.id); state.projectId = null; render(); } break;
       case 'to-latest': p.law.mode = 'latest'; p.law.pins = {}; save(p); toast('모든 조항을 최신 법규로 갱신했습니다.'); render(); break;
       case 'lookup': state.addrQuery = p.site.address; await lookupAddress(p); break;
+      case 'site-new': {
+        if (!confirm('지금 대지의 필지·용도지역·지역지구·조례 값을 지우고 새 주소로 시작할까요? (계획 규모·일정 등 다른 값은 그대로)')) break;
+        resetSite(p); p.site.address = ''; state.addrResults = []; state.msg = '대지를 비웠습니다. 새 주소를 검색하세요.'; save(p); render(); break;
+      }
       case 'pick-addr': await pickAddress(p, state.addrResults[+b.dataset.i]); break;
       case 'rec-filter': state.recFilter = b.dataset.f; render(); break;
       case 'rec-add': {
@@ -1128,8 +1133,16 @@
 
   async function lookupAddress(p) {
     if (!p.site.address) return toast('주소를 입력하세요.');
-    detectPlace(p, p.site.address); save(p);
-    if (!(state.caps && state.caps.vworld)) { state.msg = '자동 조회 불가(서버/인증키 없음) — 지자체를 주소로 판별했습니다. 나머지는 직접 입력하세요.'; return render(); }
+    const was = [p.site.region, p.site.sigungu];
+    detectPlace(p, p.site.address);
+    if (!(state.caps && state.caps.vworld)) {
+      // 자동 조회가 없을 때: 지자체가 바뀌었으면 이전 대지의 용도지역·지역지구·필지를 지운다(직접 다시 입력)
+      const changed = (was[0] && p.site.region !== was[0]) || (was[1] && p.site.sigungu && p.site.sigungu !== was[1]);
+      if (changed && (p.site.zone || (p.site.parcels || []).length || (p.site.flags || []).length)) { resetSite(p); state.msg = '주소의 지자체가 바뀌어 이전 대지의 필지·용도지역·지역지구를 지웠습니다. 자동 조회 불가(서버/인증키 없음) — 용도지역 등은 직접 입력하세요.'; }
+      else state.msg = '자동 조회 불가(서버/인증키 없음) — 지자체를 주소로 판별했습니다. 용도지역·지역지구가 이전 주소 값이면 직접 고치세요.';
+      save(p); return render();
+    }
+    save(p);
     try {
       state.msg = '조회 중…'; render();
       const r = await AP.Api.searchAddress(p.site.address, state.caps);
@@ -1140,18 +1153,42 @@
     render();
   }
 
+  /* 새 주소 점(경위도)이 기존 필지들에서 lim(m)보다 먼가 */
+  function farFrom(L, pt, lim) {
+    const dm = (q) => Math.hypot((q[0] - pt[0]) * 111320 * Math.cos(pt[1] * Math.PI / 180), (q[1] - pt[1]) * 110540);
+    let best = Infinity;
+    for (const x of L) {
+      if (x.lon && x.lat) best = Math.min(best, dm([x.lon, x.lat]));
+      for (const q of x.ring || []) best = Math.min(best, dm(q));
+    }
+    return isFinite(best) && best > lim;
+  }
+  /* 대지 비우기: 필지·용도지역·지역지구·조례·지구단위계획 값 등 위치에 딸린 값만 지우고, 주소 입력값은 둔다 */
+  function resetSite(p) {
+    const keep = { address: p.site.address };
+    p.site = Object.assign(AP.newProject().site, keep, { parcels: [], flagsAuto: [], zones: [], lon: null, lat: null });
+    detectPlace(p, p.site.address);
+  }
+
   async function pickAddress(p, a) {
     try {
       state.msg = '토지이용계획 조회 중…'; render();
       const d = await AP.Api.parcel(a.pnu ? { pnu: a.pnu } : { x: a.x, y: a.y }, state.caps);
       const parsed = AP.parseLandUse(d.landUse.map((u) => u.name));
-      const L = AP.SiteGeo.list(p);
+      let L = AP.SiteGeo.list(p);
       state.addrResults = [];
       if (L.some((x) => x.pnu && x.pnu === d.pnu)) { state.msg = '이미 대지 구성에 들어 있는 필지입니다.'; return render(); }
+      // 기존 대지와 떨어진 곳(맞닿은 필지가 아님)이면 필지 추가가 아니라 새 대지로 바꾼다 — 이전 주소의 용도지역·지역지구가 남지 않게
+      const pt = a.x && a.y ? [+a.x, +a.y] : d.ring && d.ring.length ? d.ring[0] : null;
+      const far = L.length && pt && farFrom(L, pt, 250);
+      const moved = far || (L.length && state.addMode === 'new');
+      if (moved) { resetSite(p); L = AP.SiteGeo.list(p); }
+      state.addMode = null;
       const first = !L.length;
       L.push({ id: AP.uid(), address: a.road || a.parcel || a.title || '', road: a.road || '', jibun: a.parcel || d.jibun, pnu: d.pnu,
         lon: a.x ? +a.x : null, lat: a.y ? +a.y : null, area: d.area ?? null, landCategory: d.landCategory || '',
         landUse: d.landUse, zone: parsed.zone || '', flags: parsed.flags, ring: d.ring || null, include: true, excl: '' });
+      if (!first) p.site.address = L[0].address || L[0].jibun || p.site.address;   // 필지 추가: 대지 주소는 첫 필지 그대로
       if (first) {
         Object.assign(p.site, { address: a.road || a.parcel || a.title || p.site.address, lookupAt: AP.today() });
         detectPlace(p, p.site.address); if (!p.site.sigungu) detectPlace(p, a.parcel || d.jibun || '');
@@ -1160,7 +1197,7 @@
       AP.SiteGeo.sync(p);
       save(p);
       const n = AP.SiteGeo.active(p).length;
-      state.msg = `${first ? '조회 완료' : `필지 추가 — 모두 ${n}필지`} · ${parsed.zone ? AP.zoneByCode(parsed.zone).name : '용도지역 자동 판별 실패(직접 선택)'}${d.ring ? '' : ' · 필지 경계 없음'}${d.landUse.filter((u) => AP.ZONES.some((z) => u.name.replace(/\s/g, '').includes(z.name))).length > 1 ? ' · 한 필지에 용도지역이 둘 이상입니다(면적 비율 확인).' : ''}`;
+      state.msg = `${moved ? '새 대지로 바꿨습니다(이전 주소의 필지·용도지역·지역지구는 지움) · ' : ''}${first ? '조회 완료' : `필지 추가 — 모두 ${n}필지`} · ${parsed.zone ? AP.zoneByCode(parsed.zone).name : '용도지역 자동 판별 실패(직접 선택)'}${d.ring ? '' : ' · 필지 경계 없음'}${d.landUse.filter((u) => AP.ZONES.some((z) => u.name.replace(/\s/g, '').includes(z.name))).length > 1 ? ' · 한 필지에 용도지역이 둘 이상입니다(면적 비율 확인).' : ''}`;
     } catch (err) { state.msg = '토지이용계획 조회 실패: ' + err.message; }
     render();
   }
