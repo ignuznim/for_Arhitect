@@ -75,7 +75,7 @@ AP.Review = {
             : `대지가 ${list}에 걸치고 가장 작은 부분이 ${th}㎡를 넘습니다${strip ? '(도로변 띠 모양 상업지역 기준 660㎡)' : ''}. 가중평균이 아니라 각 부분에 해당 용도지역의 건폐율·용적률을 각각 적용합니다(국토계획법 제84조 제1항). 적용 %는 부분별 최대 규모 합계를 대지 전체로 환산한 값입니다.`);
         }
         if (s.flags.includes('altitude'))
-          out.notes.push('대지 일부가 고도지구에 걸치면 건축물 전부에 고도지구의 높이 제한이 적용됩니다(국토계획법 제84조 제2항).');
+          out.notes.push('대지 일부가 고도지구에 걸치면 건축물과 대지 전부에 고도지구 규정이 적용됩니다(국토계획법 제84조 제1항 단서).');
         d.threshold = th; d.strip = strip; d.hasCommercial = rows.some((z) => z.group === '상업');
       } else {
         rows = [Object.assign(main, { area: siteArea })];
