@@ -109,7 +109,9 @@ AP.Review = {
     /* ── 2. 계획 규모 — 최대 규모를 자동값으로, 사용자가 수정하면 그 값 ─────── */
     const est = {}, auto = {};
     const fh = num(p.floorHeight) ?? 3.3;
-    const hLimit = num(s.heightLimit);
+    // 높이 제한: 고도지구 등 입력값과 지구단위계획 결정 높이 중 작은 값
+    const hCands = [num(s.heightLimit), s.flags.includes('dupa') ? num(s.dupaHeight) : null].filter((v) => v != null && v > 0);
+    const hLimit = hCands.length ? Math.min(...hCands) : null;
     auto.floorHeight = 3.3;
     auto.floorsAbove = d.maxGfaAbove && d.maxBuildingArea ? Math.ceil(d.maxGfaAbove / d.maxBuildingArea - 1e-9) : null;
     if (auto.floorsAbove && hLimit) auto.floorsAbove = Math.min(auto.floorsAbove, Math.max(1, Math.floor(hLimit / fh)));
@@ -165,7 +167,7 @@ AP.Review = {
       if (est.height) h.planSetback = est.height <= sl.h ? sl.near : round(est.height * sl.ratio, 2);
     } else h.applies = false;
     if (s.flags.includes('altitude')) h.altitude = num(s.heightLimit);
-    if (num(s.heightLimit) != null) h.limit = num(s.heightLimit);
+    if (hLimit != null) h.limit = hLimit;
     out.height = h;
 
     /* ── 5. 대지와 도로 ───────────────────────────── */

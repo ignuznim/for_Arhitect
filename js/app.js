@@ -129,6 +129,7 @@
   function viewMod() { return '<div id="modroot" class="modroot"></div>'; }
   const modCtx0 = { current: () => current(), save: (p) => save(p), toast: (m) => toast(m), render: () => render(), caps: () => state.caps || {} };
   AP.SiteGeo.bind(modCtx0);
+  AP.Dupa.bind(modCtx0);
   const modCtx = { current: () => current(), save: (p) => save(p), toast: (m) => toast(m), openSheet: (h) => openSheet(h), render: () => render(), go: (tab) => { state.tab = tab; render(); window.scrollTo(0, 0); } };
 
   /* 대지 3D 모형 (js/model/site3d.js — 대지 분석 페이지에서 처음 보일 때 불러옴) */
@@ -242,9 +243,10 @@
       </div>
       <h3>지역 · 지구 · 구역</h3>
       <div class="flags">${AP.FLAGS.map((f) => `<label class="chk"><input type="checkbox" data-flag="${f.id}" ${s.flags.includes(f.id) ? 'checked' : ''}> ${esc(f.name)}</label>`).join('')}</div>
-      ${s.flags.includes('dupa') ? `<div class="subcard"><h4>지구단위계획</h4><div class="grid4">
+      ${s.flags.includes('dupa') ? `${AP.Dupa.card(p, state.caps || {})}<div class="subcard"><h4>지구단위계획 결정값</h4><div class="grid4">
         ${input(p, 'site.dupaBcr', { label: '건폐율(결정)', unit: '%', type: 'number' })}
         ${input(p, 'site.dupaFar', { label: '적용 용적률(기준/허용)', unit: '%', type: 'number' })}
+        ${input(p, 'site.dupaHeight', { label: '최고 높이(결정)', unit: 'm', type: 'number' })}
         <label class="chk"><input type="checkbox" data-bind="site.dupaChange" ${s.dupaChange ? 'checked' : ''}> 지구단위계획 변경 필요</label></div></div>` : ''}
       ${(s.zones || []).length > 1 && (s.zones || []).some((z) => (AP.zoneByCode(z.zone) || {}).group === '상업') ? `<label class="chk"><input type="checkbox" data-bind="site.stripCommercial" ${s.stripCommercial ? 'checked' : ''}> 도로변에 띠 모양으로 지정된 상업지역에 걸침 <span class="small muted">(국토계획법 시행령 제94조: 가중평균 기준 660㎡)</span></label>` : ''}
     </section>

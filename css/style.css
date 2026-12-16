@@ -805,3 +805,13 @@ em.b-model.st-ok { background: #fff; border: 1.5px dashed #9a7b3f; width: 5px; h
 .sa-mini { height: 18px !important; min-width: 0 !important; padding: 0 4px !important; font-size: 10px !important; }
 @media (max-width: 1280px) { .sa-body { grid-template-columns: 190px minmax(0, 1fr); } .sa-right { grid-column: 1 / -1; position: static; max-height: none; border-left: 0; border-top: 1px solid var(--line); } }
 @media (max-width: 860px) { .sa-body { grid-template-columns: 1fr; } .sa-left { position: static; max-height: 240px; border-right: 0; border-bottom: 1px solid var(--line); } }
+/* 지구단위계획 고시 찾기 */
+.dupa .dupa-row { display: flex; gap: 8px; align-items: flex-end; }
+.dupa .dupa-row .grow { flex: 1; }
+.dupa .dupa-links { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 4px; }
+.dupa .dupa-scroll { overflow-x: auto; }
+.dupa-hist input { width: 100%; min-width: 0; box-sizing: border-box; }
+.dupa-hist td:nth-child(1), .dupa-hist td:nth-child(2) { width: 13%; }
+.dupa-hist td:nth-child(4) { width: 30%; }
+.dupa-hist td:nth-child(5), .dupa-hist td:nth-child(6), .dupa-hist td:nth-child(7) { width: 8%; }
+.dupa-hist td:nth-child(3) select { width: 100%; }

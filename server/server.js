@@ -7,6 +7,7 @@
  *      /api/parcel?pnu= | x=&y=     필지 정보 + 토지이용계획(용도지역·지구·구역) + 경계
  *      /api/parcelgeom?pnu=         필지 경계(경위도)
  *      /api/law?q=법령명            국가법령정보센터 법령 검색(시행일자)
+ *      /api/gosi?q=구역명           토지이음 고시정보 목록(구역명 검색, 키 불필요)
  *
  * 환경변수(.env 파일도 읽음):
  *   VWORLD_KEY     브이월드 오픈API 인증키 (https://www.vworld.kr)
@@ -159,10 +160,71 @@ async function lawSearch(q) {
   return { items };
 }
 
+/* ── 토지이음 고시정보: 구역명 검색(EUC-KR) → 목록 ── */
+let EUC = null;
+function eucKr(str) {
+  if (!EUC) {
+    EUC = new Map();
+    const d = new TextDecoder('euc-kr');
+    for (let a = 0x81; a <= 0xfe; a++) for (let b = 0x41; b <= 0xfe; b++) {
+      const c = d.decode(new Uint8Array([a, b]));
+      if (c.length === 1 && c !== '�' && !EUC.has(c)) EUC.set(c, [a, b]);
+    }
+  }
+  let out = '';
+  for (const ch of String(str)) {
+    const cp = ch.codePointAt(0);
+    if (cp < 0x80) out += /[A-Za-z0-9\-_.~]/.test(ch) ? ch : '%' + cp.toString(16).toUpperCase().padStart(2, '0');
+    else if (EUC.has(ch)) out += EUC.get(ch).map((x) => '%' + x.toString(16).toUpperCase()).join('');
+  }
+  return out;
+}
+const unent = (s) => String(s).replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+  .replace(/&quot;/g, '"').replace(/&#(\d+);/g, (_, n) => String.fromCharCode(+n)).replace(/\s+/g, ' ').trim();
+function parseGosiList(html, base) {
+  const items = [];
+  for (const tr of html.split(/<tr[\s>]/i).slice(1)) {
+    const row = tr.split(/<\/tr>/i)[0];
+    const a = row.match(/<a[^>]+href=["']([^"']*gvGosiDet[^"']*)["'][^>]*>([\s\S]*?)<\/a>/i);
+    const on = row.match(/gvGosiDet[^'"]*?seq=(\d+)|fn_?[a-zA-Z]*\(\s*['"]?(\d{4,})['"]?/);
+    if (!a && !on) continue;
+    const cells = [...row.matchAll(/<td[^>]*>([\s\S]*?)<\/td>/gi)].map((m) => unent(m[1]));
+    const date = (cells.find((c) => /^\d{4}[-.]\d{1,2}[-.]\d{1,2}$/.test(c)) || (row.match(/\d{4}-\d{2}-\d{2}/) || [''])[0]).replace(/\./g, '-');
+    const title = a ? unent(a[2]) : cells.slice().sort((x, y) => y.length - x.length)[0] || '';
+    const no = cells.find((c) => /제?\s*\d{4}\s*-\s*\d+\s*호?|고시\s*제/.test(c) && c !== title) || '';
+    let url = a ? a[1].replace(/&amp;/g, '&') : `gvGosiDet.jsp?seq=${on[1] || on[2]}`;
+    try { url = new URL(url, base).href; } catch (_) { /* 그대로 */ }
+    const org = cells.filter((c) => c && c !== title && c !== no && c !== date && !/^\d+$/.test(c)).pop() || '';
+    if (title) items.push({ date, no, title, org, url });
+  }
+  return items;
+}
+async function gosiSearch(q, pages = 3) {
+  const base = 'https://www.eum.go.kr/web/gs/gv/gvGosiList.jsp';
+  const all = [];
+  for (let pageNo = 1; pageNo <= pages; pageNo++) {
+    const url = `${base}?pageNo=${pageNo}&zonenm=${eucKr(q)}&startdt=&enddt=&chrgorg=&selSggCd=&select2=&select_3=&gosino=&prj_nm=&prj_cat_cd=&geul_yn=&gihyung_yn=&silsi_yn=&mobile_yn=`;
+    let r;
+    try { r = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0', Accept: 'text/html' } }); }
+    catch (e) { throw new Error('토지이음에 접속하지 못했습니다(사이트 점검 또는 해외 접속 차단)'); }
+    if (!r.ok) throw new Error(`토지이음 HTTP ${r.status}`);
+    const buf = new Uint8Array(await r.arrayBuffer());
+    const head = new TextDecoder('latin1').decode(buf.slice(0, 3000));
+    const cs = ((r.headers.get('content-type') || '').match(/charset=([\w-]+)/i) || head.match(/charset=["']?([\w-]+)/i) || [, 'utf-8'])[1];
+    let html;
+    try { html = new TextDecoder(cs.toLowerCase()).decode(buf); } catch (_) { html = new TextDecoder('utf-8').decode(buf); }
+    const items = parseGosiList(html, base);
+    all.push(...items);
+    if (items.length < 10) break;
+  }
+  const seen = new Set();
+  return { q, items: all.filter((g) => (seen.has(g.url) ? false : seen.add(g.url))), source: base };
+}
+
 const server = http.createServer(async (req, res) => {
   const u = new URL(req.url, `http://localhost:${PORT}`);
   try {
-    if (u.pathname === '/api/health') return send(res, 200, { ok: true, vworld: !!VWORLD_KEY, law: !!LAW_OC });
+    if (u.pathname === '/api/health') return send(res, 200, { ok: true, vworld: !!VWORLD_KEY, law: !!LAW_OC, gosi: true });
     if (u.pathname === '/api/address') {
       if (!VWORLD_KEY) return send(res, 400, { error: 'VWORLD_KEY가 설정되지 않았습니다.' });
       return send(res, 200, await searchAddress(u.searchParams.get('q') || ''));
@@ -178,6 +240,11 @@ const server = http.createServer(async (req, res) => {
     if (u.pathname === '/api/law') {
       if (!LAW_OC) return send(res, 400, { error: 'LAW_OC가 설정되지 않았습니다.' });
       return send(res, 200, await lawSearch(u.searchParams.get('q') || ''));
+    }
+    if (u.pathname === '/api/gosi') {
+      const q = (u.searchParams.get('q') || '').trim();
+      if (!q) return send(res, 400, { error: '검색어(구역명)가 없습니다.' });
+      return send(res, 200, await gosiSearch(q));
     }
     if (u.pathname.startsWith('/api/')) return send(res, 404, { error: 'unknown api' });
 
