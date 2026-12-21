@@ -1004,3 +1004,17 @@ body.home-mode { background: radial-gradient(1200px 600px at 50% -10%, #e4edff 0
 /* 묶음 버튼(세그먼트): 바깥만 둥글게, 안쪽 칸은 각지게 */
 .seg, .sa-seg { border-radius: var(--r); overflow: hidden; }
 .seg button, .sa-seg button { border-radius: 0; }
+
+/* 좁은 화면: 넓은 표는 카드 안에서만 가로 스크롤 (페이지 전체가 밀려 메뉴가 잘리지 않게) */
+.tbl-scroll { overflow-x: auto; max-width: 100%; }
+.sg-tbl td { white-space: normal; }
+.sg-tbl td:first-child, .sg-tbl td:nth-child(2) { white-space: nowrap; }
+.sg-tbl td:nth-child(3) { min-width: 150px; }
+.sg-tbl td:nth-child(3) .small { word-break: break-all; }
+.sg-tbl td:nth-child(7) { min-width: 120px; }
+.app, .main-col { max-width: 100vw; }
+main { min-width: 0; }
+.pg .tbl th, .pg .tbl td, .pk .tbl th, .pk .tbl td { white-space: normal; padding-left: 6px; padding-right: 6px; }
+.pg-two > * { min-width: 0; overflow-x: auto; }
+.sg-tbl td input[type=checkbox] { width: 15px; height: 15px; }
+.sg-tbl td select { min-width: 132px; }

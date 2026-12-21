@@ -435,7 +435,7 @@ AP.SiteGeo = (() => {
         <button data-sg="add-manual">＋ 필지 직접 추가</button>
         ${L.length ? `<button data-sg="del-all" class="ghost" title="대지 구성의 필지를 모두 지웁니다">모두 삭제${L.length > 1 ? ` (${L.length})` : ''}</button>` : ''}</div>
       <p class="small muted">위에서 지금 대지와 맞닿은(250m 안) 필지를 검색해 고르면 여기에 추가되고, 멀리 떨어진 주소를 고르면 새 대지로 바뀝니다. 여러 필지를 합쳐 하나의 대지로 검토·계획하고, 지적 경계를 합쳐 대지경계선을 그립니다. 일부 제척 면적은 필지별로 입력하세요.</p>
-      ${L.length ? `<table class="tbl sg-tbl"><thead><tr><th>포함</th><th>#</th><th>지번 · 도로명</th><th>지목</th><th class="num">면적(㎡)</th><th>용도지역</th><th>지역·지구</th><th class="num">제척(㎡)</th><th>경계</th><th></th></tr></thead><tbody>
+      ${L.length ? `<div class="tbl-scroll"><table class="tbl sg-tbl"><thead><tr><th>포함</th><th>#</th><th>지번 · 도로명</th><th>지목</th><th class="num">면적(㎡)</th><th>용도지역</th><th>지역·지구</th><th class="num">제척(㎡)</th><th>경계</th><th></th></tr></thead><tbody>
         ${L.map((x, i) => `<tr class="${inc(x) ? '' : 'off'}">
           <td><input type="checkbox" data-sg-p="${x.id}" data-k="include" ${inc(x) ? 'checked' : ''}></td><td>${i + 1}</td>
           <td><input data-sg-p="${x.id}" data-k="jibun" value="${esc(x.jibun || '')}" placeholder="지번"><div class="small muted">${esc(x.address && x.address !== x.jibun ? x.address : '')}${x.pnu ? ` · PNU ${esc(x.pnu)}` : ''}</div></td>
@@ -446,7 +446,7 @@ AP.SiteGeo = (() => {
           <td><input type="number" step="any" data-sg-p="${x.id}" data-k="excl" value="${esc(x.excl ?? '')}" class="n" placeholder="0"></td>
           <td class="small">${x.ring ? '<b class="badge ok">있음</b>' : '<span class="muted">없음</span>'}</td>
           <td><button class="x" data-sg="del" data-id="${x.id}" title="필지 삭제">×</button></td></tr>`).join('')}
-      </tbody><tfoot><tr><th colspan="4">합계 ${L.filter(inc).length}필지</th><th class="num">${fmt(cadSum)}</th><th colspan="2">${(s.zones || []).map((z) => `${esc((AP.zoneByCode(z.zone) || {}).name || z.zone)} ${fmt(z.area)}㎡`).join(' · ')}</th><th class="num">${fmt(exSum)}</th><th colspan="2"></th></tr></tfoot></table>` : '<p class="muted small">필지가 없습니다. 주소를 검색해 대지를 고르면 첫 필지가 들어갑니다.</p>'}
+      </tbody><tfoot><tr><th colspan="4">합계 ${L.filter(inc).length}필지</th><th class="num">${fmt(cadSum)}</th><th colspan="2">${(s.zones || []).map((z) => `${esc((AP.zoneByCode(z.zone) || {}).name || z.zone)} ${fmt(z.area)}㎡`).join(' · ')}</th><th class="num">${fmt(exSum)}</th><th colspan="2"></th></tr></tfoot></table></div>` : '<p class="muted small">필지가 없습니다. 주소를 검색해 대지를 고르면 첫 필지가 들어갑니다.</p>'}
       ${multiZone ? `<p class="small sg-note">용도지역이 둘 이상입니다 — 건폐율·용적률은 면적 비율 가중평균으로 산정하고(국토계획법 제84조), 그 밖의 건축 제한은 가장 넓은 용도지역(${esc(AP.zoneByCode(s.zones[0].zone).name)}) 기준입니다. ${Math.min(...s.zones.map((z) => z.area)) > 330 ? '가장 작은 부분이 330㎡를 넘어 각 부분에 해당 용도지역 규정이 따로 적용됩니다(건축물 배치 확인).' : ''}</p>` : ''}
       ${L.length ? `<div class="sg-two">
         <div class="sg-fig ${PICK.on ? 'pick' : ''}">${PICK.on ? `<div class="sg-pickbar">${PICK.a == null ? '① 도면(파란 선)의 꼭짓점을 누르세요' : '② 같은 위치의 지적(빨간 점) 꼭짓점을 누르세요'} · 1쌍은 이동, 2쌍 이상은 회전까지 맞춥니다</div>` : ''}${preview(p, B) || '<p class="muted small" style="padding:20px">필지 경계가 없습니다. 브이월드 인증키가 있으면 [필지 경계 불러오기]로 지적 경계를 받아 대지경계선을 그립니다.</p>'}</div>
