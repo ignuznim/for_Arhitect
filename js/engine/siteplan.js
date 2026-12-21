@@ -564,10 +564,43 @@ AP.SitePlan = (() => {
     const Dmax = sc.kind === 'offi' ? 7.8 : sc.housing ? 9.2 : Infinity;
     const pod = sc.mix ? Math.max(1, ctx.pod || 1) : 0;
     let tower = null;
+    // 향 대안(ctx.ori === 'ew'): 긴 축이 남북인 날개(세대가 동·서를 보는 판)를 빼고 동서로 긴 판만 남김 → 남향 세대를 늘림
+    const ewBan = (cs) => {
+      const out = new Set(); if (ctx.ori !== 'ew' || !AP.SPFloor) return out;
+      const K = (c) => c.iu + ':' + c.iv, rest = new Set(cs.map((x) => K(x.c)));
+      const o0 = Bs.toW(0, 0), au = Bs.toW(1, 0), uN = Math.abs(au[1] - o0[1]) / (Math.hypot(au[0] - o0[0], au[1] - o0[1]) || 1); // u축의 남북 성분
+      for (let it = 0; it < 12; it++) {
+        const R = AP.SPFloor._t.maxRect(rest, Math.ceil(3 / step)); if (!R) break;
+        const lu = R[2] - R[0], lv = R[3] - R[1];
+        const longNS = lu >= lv ? uN > 0.707 : uN < 0.707; // 긴 축이 남북에 가까움
+        const thin = Math.min(lu, lv) * step <= 2 * Math.min(Dmax, 12) + 1.2;
+        for (let u = R[0]; u < R[2]; u++) for (let v = R[1]; v < R[3]; v++) { const k = u + ':' + v; rest.delete(k); if (longNS && thin) out.add(k); }
+      }
+      // 남쪽 외기까지 깊이가 (판 깊이 + 편복도)를 넘는 칸도 뺌 → 두 줄로 겹친 판(뒷줄 북향·무창 세대)을 없앰
+      const o1 = Bs.toW(0, 1), du = [au[0] - o0[0], au[1] - o0[1]], dv = [o1[0] - o0[0], o1[1] - o0[1]];
+      const sU = -du[1], sV = -dv[1]; // 남쪽(세계 -y)과 격자 축의 내적
+      const [mu, mv] = Math.abs(sV) >= Math.abs(sU) ? [0, Math.sign(sV)] : [Math.sign(sU), 0];
+      const all = new Set(cs.map((x) => K(x.c))), Ds = Math.min(Dmax, 12) + 1.2, memo = new Map();
+      const sd = (u, v) => { const k = u + ':' + v; if (!all.has(k)) return 0; if (memo.has(k)) return memo.get(k); let n = 0, a = u, b2 = v; while (all.has(a + ':' + b2)) { n++; a += mu; b2 += mv; } memo.set(k, n); return n; };
+      for (const x of cs) if ((sd(x.c.iu, x.c.iv) - 0.5) * step > Ds) out.add(K(x.c));
+      // 떨어진 덩어리는 코어가 닿지 않음 — 가장 큰 덩어리만 남김
+      const left = new Set([...all].filter((k) => !out.has(k))), seen = new Set(), comps = [];
+      for (const k0 of left) {
+        if (seen.has(k0)) continue;
+        const comp = [], st = [k0]; seen.add(k0);
+        while (st.length) { const k = st.pop(); comp.push(k); const [u, v] = k.split(':').map(Number); for (const n of [[u + 1, v], [u - 1, v], [u, v + 1], [u, v - 1]]) { const nk = n[0] + ':' + n[1]; if (left.has(nk) && !seen.has(nk)) { seen.add(nk); st.push(nk); } } }
+        comps.push(comp);
+      }
+      comps.sort((a, b2) => b2.length - a.length);
+      for (const c of comps.slice(1)) for (const k of c) out.add(k);
+      return out;
+    };
     if (sc.mix) {
       // 주상복합: 저층부(근린생활)는 건축면적 그대로, 그 위 주거는 외벽에서 Dmax 안쪽만(편복도·외기 면한 세대)
       const dt = depthMap(chosen.map((x) => x.c)), K = (c) => c.iu + ':' + c.iv;
       tower = chosen.filter((x) => (dt.get(K(x.c)) - 0.5) * step <= Dmax);
+      const wb = ewBan(tower);
+      if (wb.size) { const t2 = tower.filter((x) => !wb.has(K(x.c))); if (t2.length) { tower = t2; res.notes.push(`향: 남북으로 긴 주거 날개 ${fmt(wb.size * cellA, 0)}㎡를 빼고 동서로 긴 판만 남김(남향 세대 위주)`); } }
       res.notes.push(`주상복합: 지상 1~${pod}층 근린생활(가로 활성화, 주거 외 용도), ${pod + 1}층부터 공동주택 — 주거부는 외벽에서 ${fmt(Dmax, 1)}m 안쪽만(모든 세대 외기에 면함)`);
     } else if (Dmax < Infinity) {
       const banned = new Set(), K = (c) => c.iu + ':' + c.iv;
@@ -575,9 +608,11 @@ AP.SitePlan = (() => {
         const dt = depthMap(chosen.map((x) => x.c));
         let cut = 0;
         for (const x of chosen) if ((dt.get(K(x.c)) - 0.5) * step > Dmax) { banned.add(K(x.c)); cut++; }
+        if (!cut) for (const k of ewBan(chosen)) { banned.add(k); cut++; }
         if (!cut) break;
         chosen = pick(banned);
       }
+      if (!chosen.length) { res.ok = false; res.issues.push('판 깊이·향 조건으로 고를 칸이 없음'); return null; }
       chosen.sort((a, b) => b.n - a.n || a.c.y - b.c.y);
       res.court = banned.size * cellA;
       if (banned.size) res.notes.push(`판 깊이: 외벽에서 ${fmt(Dmax, 1)}m 넘는 안쪽은 중정(채광·환기)으로 비움 — 모든 ${sc.kind === 'offi' ? '호실' : '세대'}이 외기에 면하도록`);
@@ -1010,15 +1045,28 @@ AP.SitePlan = (() => {
     if (r.mixInfo) { const non = fl.reduce((a, f) => a + (f.use !== sc.use ? f.area : f.n2A || 0), 0); Object.assign(r.mixInfo, { res: r.gfa - non, non, share: non / r.gfa * 100, houseFloors: fl.filter((f) => f.use === sc.use).length }); }
     r.notes.push(`맨 위 ${cut}개 층은 세대·호실을 나눌 수 없는 자투리라 뺌`);
   }
+  /* 향·통풍·분할 점수(0~1): 남향 1·동서 0.5·북향 0 (60%), 맞통풍 1·2면 0.5 (25%), 분할 효율(세대 면적/코어 뺀 판) (15%) */
+  const pct = (a, n) => `${n ? Math.round(a / n * 100) : 0}%`;
+  function qScore(r) {
+    const q = r.qual; if (!q || !q.n) return 0;
+    return 0.6 * (q.S + 0.5 * q.EW) / q.n + 0.25 * (q.cross + 0.5 * q.corner) / q.n + 0.15 * Math.min(1, q.eff || 0);
+  }
+  /* 판상 아파트: 계단실형 세대는 앞뒤가 외기(맞통풍), 향은 동의 앞면 방향 */
+  function slabQual(Bs, r) {
+    const o0 = Bs.toW(0, 0), dW = Bs.toW(0, 1), northHigh = dW[1] > o0[1];
+    const n = northHigh ? [0, -1] : [0, 1], w = Bs.toW(n[0], n[1]), L = Math.hypot(w[0] - o0[0], w[1] - o0[1]) || 1, cosS = -(w[1] - o0[1]) / L;
+    const k = cosS >= 0.707 ? 'S' : cosS > -0.707 ? 'EW' : 'N', N = r.units || 0;
+    const q = { n: N, S: 0, EW: 0, N: 0, cross: N, corner: 0, single: 0, eff: 0.8 };
+    q[k] = N; return q;
+  }
   function compute(p) {
     const k = sigOf(p);
     if (S.key === k && S.res) return S.res;
     const Bs = base(p);
     if (!Bs) { S.key = k; S.res = { err: '대지 경계나 대지면적이 없습니다. 01 대지 정보에서 필지를 등록하세요.' }; return S.res; }
     const g = settings(p);
-    const list = SCHEMES.filter((sc) => g.opt[sc.id].on).map((sc) => {
-      try {
-        const r = scheme(Bs, sc);
+    const run = (sc, ctx) => {
+        const r = scheme(Bs, sc, ctx);
         if (r.ok) {
           // 평면(호실 나누기)에서 나온 세대·호실 수로 다시 법정 주차
           if (r.dongs == null && AP.SPFloor) { AP.SPFloor.adopt(Bs, r); dropEmptyTop(Bs, r); r.plan = planOf(Bs, r); r.parkReq = parkReq(Bs.p, r.plan); if (r.sc.housing && !r.units) { r.ok = false; r.issues.push('평면에서 세대를 나눌 수 없음'); } }
@@ -1027,6 +1075,24 @@ AP.SitePlan = (() => {
           if (AP.SPFloor) {
             r.floorReview = AP.SPFloor.review(Bs, r);
             for (const x of r.floorReview) if (x.check) for (const t of x.check.issues) r.issues.push(`${x.g.label}: ${t}`);
+          }
+          if (r.dongs) r.qual = slabQual(Bs, r);
+        }
+        return r;
+    };
+    const list = SCHEMES.filter((sc) => g.opt[sc.id].on).map((sc) => {
+      try {
+        const r = run(sc, {});
+        // 향 대안: 세대·호실을 나누는 격자 매스 안이면 '동서로 긴 판' 안도 만들어 비교 — 연면적이 3% 넘게 줄지 않으면서 향·통풍 점수가 높으면 채택
+        const ori = g.opt[sc.id].ori || 'auto';
+        if (r.ok && !r.dongs && r.qual && ori !== 'max') {
+          const v = run(sc, { ori: 'ew' });
+          const take = v.ok && v.qual && v.issues.length <= r.issues.length && (ori === 'ew' || (v.gfa >= r.gfa * 0.97 && qScore(v) > qScore(r) + 0.03));
+          const line = (x) => `용적률 ${fmt(x.far, 1)}% · 남향 ${pct(x.qual.S, x.qual.n)} · 맞통풍 ${pct(x.qual.cross, x.qual.n)} · 분할 효율 ${fmt(x.qual.eff * 100, 0)}%`;
+          if (v.ok && v.qual) {
+            const cmp = `배치 대안 비교 — 최대 볼륨: ${line(r)} / 동서 판: ${line(v)}`;
+            if (take) { v.notes.unshift(cmp + ' → 동서 판 채택'); v.alt = r; return v; }
+            r.notes.unshift(cmp + ' → 최대 볼륨 유지(연면적 차이 3% 초과이거나 향·통풍 이득이 작음)'); r.alt = v;
           }
         }
         return r;
@@ -1461,7 +1527,7 @@ AP.SitePlan = (() => {
       <p class="small muted">${Bs.zcap ? '부분별 적용 — 각 용도지역 안의 건축면적·연면적이 그 지역 한도를 넘지 않게 배치했습니다.' : '가중평균 적용 — 대지 전체 한도로 배치하고, 정북 일조·채광은 칸이 속한 지역 기준으로 걸었습니다.'}${Bs.ZG.manual ? ' 도형 없이 면적만 입력한 필지가 있어 지역 구분이 개략입니다.' : ''}</p>` : '';
     const rowsT = R.list.map((x) => {
       const on = r && x.id === r.id, best = R.best && x.id === R.best.id;
-      if (!x.ok) return `<tr class="sp-off"><td>${esc(x.name)}</td><td colspan="9" class="muted">${esc(x.issues.join(' · '))}</td></tr>`;
+      if (!x.ok) return `<tr class="sp-off"><td>${esc(x.name)}</td><td colspan="10" class="muted">${esc(x.issues.join(' · '))}</td></tr>`;
       return `<tr class="${on ? 'on' : ''}" data-sp-sel="${x.id}"><td><b>${esc(x.short || x.sc.short)}</b>${best ? ' <span class="chip ok">최대</span>' : ''}<br><span class="small muted">${esc(x.type)}</span></td>
         <td class="num">${fmt(x.ba, 1)}<br><span class="small muted">${fmt(x.bcr, 2)}%</span></td>
         <td class="num">${fmt(x.gfa, 1)}<br><span class="small muted">${fmt(x.far, 2)}%</span></td>
@@ -1469,6 +1535,7 @@ AP.SitePlan = (() => {
         <td class="num">${x.units ? `${x.units}${x.sc.kind === 'offi' ? '실' : '세대'}` : '-'}</td>
         <td class="num">${x.cores.filter((c) => c.stair).length} / ${evN(x)}</td>
         <td class="num">${x.parkReq.total}대</td>
+        <td class="num">${x.qual && x.qual.n ? `남 ${pct(x.qual.S, x.qual.n)} · 통풍 ${pct(x.qual.cross, x.qual.n)}<br><span class="small muted">분할 ${fmt(x.qual.eff * 100, 0)}%${x.alt ? (x.notes[0] || '').includes('동서 판 채택') ? ' · 동서 판' : ' · 최대 볼륨' : ''}</span>` : '-'}</td>
         <td class="num">${fmt(x.gfaTotal, 0)}</td>
         <td>${x.issues.length ? `<span class="warn-dot" title="${esc(x.issues.join('\n'))}">⚠ ${x.issues.length}</span>` : '<span class="ok-dot">적합</span>'}</td></tr>`;
     }).join('');
@@ -1480,7 +1547,7 @@ AP.SitePlan = (() => {
       ${g.roads && g.roads.guessed ? '<p class="warn-line">도로에 접한 변을 가장 긴 변으로 가정했습니다. 아래 표나 그림의 변 번호를 눌러 맞게 고쳐 주세요(건축선·정북 일조 기준이 바뀝니다).</p>' : ''}
       <section class="card">
         <h3>용도별 최대 배치안 <span class="small muted">— 행을 누르면 아래에 그 안을 보여 줍니다</span></h3>
-        <div class="tbl-scroll"><table class="tbl sp-cmp"><thead><tr><th>용도</th><th>건축면적㎡<br>건폐율</th><th>용적률 연면적㎡<br>용적률</th><th>규모</th><th>높이</th><th>세대·호실</th><th>계단/승강기</th><th>법정 주차</th><th>연면적 합계㎡</th><th>판정</th></tr></thead>
+        <div class="tbl-scroll"><table class="tbl sp-cmp"><thead><tr><th>용도</th><th>건축면적㎡<br>건폐율</th><th>용적률 연면적㎡<br>용적률</th><th>규모</th><th>높이</th><th>세대·호실</th><th>계단/승강기</th><th>법정 주차</th><th title="세대·호실 중 남향(정남 ±45°)·맞통풍 비율, 분할 효율 = 세대·호실 면적 / 코어 뺀 바닥">향·통풍</th><th>연면적 합계㎡</th><th>판정</th></tr></thead>
         <tbody>${rowsT}</tbody></table></div>
         <p class="small muted">한도: 건축면적 ${fmt(Bs.maxBA, 2)}㎡(${fmt(Bs.kB * 100, 2)}%), 용적률 연면적 ${fmt(Bs.maxGfa, 2)}㎡(${fmt(Bs.kF * 100, 2)}%) · 산정 대지면적 ${fmt(Bs.siteEff, 2)}㎡ · 격자 ${Bs.step}m</p>
       </section>
@@ -1491,6 +1558,8 @@ AP.SitePlan = (() => {
           <h3>${esc(r.name)} — 배치도 <span class="small muted">(층수 음영 · 변 번호를 눌러 도로 지정)</span></h3>
           <div class="sp-fig">${svg(Bs, r)}</div>
           <p class="small muted"><span class="lg" style="background:#c0392b"></span>대지 경계 ${Bs.lineRing !== Bs.ring ? '<span class="lg" style="background:#e67e22"></span>건축선(후퇴) ' : ''}<span class="lg" style="background:#8b5cf6"></span>지하층 외곽·경사로 <span class="lg" style="background:#1f2937"></span>코어</p>
+          ${r.qual && r.qual.n ? `<div class="sp-qual small"><b>향·통풍·분할</b> — ${r.sc.kind === 'offi' ? '호실' : '세대'} ${r.qual.n}: 남향 ${r.qual.S} · 동·서향 ${r.qual.EW} · 북향 ${r.qual.N} / 맞통풍 ${r.qual.cross} · 2면 개방 ${r.qual.corner} · 단방향 ${r.qual.single} / 분할 효율 ${fmt(r.qual.eff * 100, 0)}%${r.qual.rest ? ` · 못 나눈 자투리 ${fmt(r.qual.rest, 0)}㎡` : ''}
+            ${!r.dongs ? `<label class="fld inl"><span>배치 기준</span><select data-sp-o="${r.id}.ori">${[['auto', '자동(최대 볼륨·동서 판 비교)'], ['max', '최대 볼륨'], ['ew', '동서로 긴 판(남향 우선)']].map(([v, t]) => `<option value="${v}" ${(g.opt[r.id].ori || 'auto') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>` : ''}</div>` : ''}
           <h3>남북 단면 (코어 중심)</h3>
           <div class="sp-fig sec">${section(Bs, r)}</div>
           <div class="row gap wrap">

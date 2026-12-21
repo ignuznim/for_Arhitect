@@ -1101,3 +1101,4 @@ input.w4 { width: 4.5em; } input.w6 { width: 6.5em; }
 .sp-design .stats { display: flex; flex-wrap: wrap; gap: 8px 0; margin: 6px 0 8px; }
 .sp-design .stat small { display: block; margin-left: 0; }
 .stat.ok b { color: var(--ok, #15803d); }
+.sp-qual { margin: 6px 0 10px; line-height: 1.7; display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; }

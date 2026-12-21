@@ -126,6 +126,43 @@ AP.SPFloor = (() => {
     return out;
   }
 
+  /* 호실·세대의 향과 통풍: 외기에 면한 변(칸 밖)을 찾아 세계 좌표 방향으로
+     향 = 외기 면 중 가장 남쪽을 보는 면(정남 ±45° 남향, ±135° 안 동·서향, 나머지 북향)
+     통풍 = 마주 보는 두 면이 외기(또는 한 면 외기 + 반대편 편복도 너머 외기) → 맞통풍, 이웃한 두 면 → 2면 개방, 한 면 → 단방향 */
+  function aspectOf(Bs, rc, keys, st, corrs) {
+    const K = AP.SPPlan.key, o0 = Bs.toW(0, 0);
+    const inK = (x, y) => keys.has(K(Math.floor(x / st), Math.floor(y / st)));
+    const inCorr = (x, y) => corrs.some((c) => x > c.r[0] && x < c.r[2] && y > c.r[1] && y < c.r[3]);
+    const [a0, b0, a1, b1] = rc;
+    const sides = [
+      { n: [-1, 0], at: (t, d) => [a0 - d, b0 + (b1 - b0) * t], len: b1 - b0 },
+      { n: [1, 0], at: (t, d) => [a1 + d, b0 + (b1 - b0) * t], len: b1 - b0 },
+      { n: [0, -1], at: (t, d) => [a0 + (a1 - a0) * t, b0 - d], len: a1 - a0 },
+      { n: [0, 1], at: (t, d) => [a0 + (a1 - a0) * t, b1 + d], len: a1 - a0 },
+    ];
+    const T = [0.2, 0.5, 0.8], e = st * 0.5;
+    for (const sd of sides) {
+      // 바깥으로 lim m 안에 판 밖이 나오면 외기(호실로 못 쓴 1.5m 남짓 자투리는 발코니·벽으로 봄)
+      const out = (t, d0, lim) => { for (let d = d0; d <= lim + 1e-6; d += st) if (!inK(...sd.at(t, d))) return true; return false; };
+      sd.ext = T.filter((t) => out(t, e, 1.6)).length >= 2;
+      sd.corr = !sd.ext && T.filter((t) => inCorr(...sd.at(t, 0.3))).length >= 2;
+      // 편복도 너머 외기(복도 폭 1.2m + 자투리)
+      sd.thru = sd.corr && T.filter((t) => out(t, 1.2 + e, 1.2 + 1.6)).length >= 2;
+      const w = Bs.toW(sd.n[0], sd.n[1]), L = Math.hypot(w[0] - o0[0], w[1] - o0[1]) || 1;
+      sd.cosS = -(w[1] - o0[1]) / L; // 남쪽을 볼수록 1
+    }
+    const ex = sides.filter((x) => x.ext);
+    if (!ex.length) return { asp: 'none', vent: 'none', cosS: -1 };
+    const bestS = ex.reduce((a, x) => (x.cosS > a.cosS ? x : a));
+    const asp = bestS.cosS >= 0.707 ? 'S' : bestS.cosS > -0.707 ? 'EW' : 'N';
+    const opp = (i) => i ^ 1;
+    let vent = 'single';
+    for (let i = 0; i < 4; i++) if (sides[i].ext && (sides[opp(i)].ext || sides[opp(i)].thru)) vent = 'cross';
+    if (vent === 'single' && ex.length >= 2) vent = 'corner';
+    return { asp, vent, cosS: bestS.cosS };
+  }
+  const ASP = { S: '남', EW: '동·서', N: '북', none: '-' };
+
   /* ── 지상층(격자 매스) ───────────────────────── */
   function cellFloor(Bs, r, f, opt = {}) {
     const st = Bs.step, M = mk(Bs), sc = r.sc, spec = r.spec, K = AP.SPPlan.key;
@@ -188,6 +225,15 @@ AP.SPFloor = (() => {
         M.text('A-TEXT', [(rc[0] + rc[2]) / 2, (rc[1] + rc[3]) / 2], `${sc.id === 'off' ? '업무(개방형)' : '실'} ${fmt(ar, 0)}㎡`, 0.6);
       }
     }
+    // 세대·호실의 향·통풍
+    const Q = { n: 0, S: 0, EW: 0, N: 0, cross: 0, corner: 0, single: 0 };
+    if (isUnitUse) for (const un of units) {
+      if (un.shop) continue;
+      Object.assign(un, aspectOf(Bs, un.r, keys, st, corrs));
+      Q.n++; if (Q[un.asp] != null) Q[un.asp]++; if (Q[un.vent] != null) Q[un.vent]++;
+      const c = [(un.r[0] + un.r[2]) / 2, (un.r[1] + un.r[3]) / 2], mn = Math.min(un.r[2] - un.r[0], un.r[3] - un.r[1]);
+      if (mn >= 3) M.text('A-TEXT', [c[0], c[1] - (mn >= 4 ? 1.05 : 0.5)], `${ASP[un.asp]}${un.vent === 'cross' ? '·맞통풍' : un.vent === 'corner' ? '·2면' : ''}`, 0.34, { fill: un.asp === 'N' ? '#b91c1c' : un.asp === 'S' ? '#15803d' : '#b45309', small: true });
+    }
     // 필로티(주차)
     if (f.pil) {
       let cu = 0, cv = 0; for (const x of f.cells) { cu += (x.c.iu + 0.5) * st; cv += (x.c.iv + 0.5) * st; }
@@ -212,7 +258,7 @@ AP.SPFloor = (() => {
       comp: comp.n, compMax: comp.max, compLim: limit, compOK: comp.max <= limit + 1e-6, sprinkler,
       stairs: r.cores.filter((c) => c.stair).length, stairsReq: spec.stairs,
       units: isUnitUse ? units.length : f.use === 'n2' ? units.length : null, corr: [...new Set(corrs.map((x) => x.kind))].join(', '),
-      rest: restA, issues: [],
+      rest: restA, issues: [], q: Q,
     };
     if (!check.walkOK) check.issues.push(`보행거리 ${fmt(w.max, 1)}m > ${wl}m`);
     if (w.unreach > 0.5) check.issues.push(`계단에 닿지 않는 부분 ${fmt(w.unreach, 0)}㎡`);
@@ -415,15 +461,21 @@ AP.SPFloor = (() => {
   function adopt(Bs, r) {
     if (r.dongs || !(r.sc.housing || r.sc.kind === 'offi') || !r.unit) return;
     let units = 0, excl = 0, small = 0;
+    const q = { n: 0, S: 0, EW: 0, N: 0, cross: 0, corner: 0, single: 0, uA: 0, net: 0, rest: 0 };
     for (const f of r.floors) {
       if (f.use !== r.sc.use || f.pil) continue;
       const m = cellFloor(Bs, r, f);
+      for (const k of ['n', 'S', 'EW', 'N', 'cross', 'corner', 'single']) q[k] += m.check.q[k];
+      q.uA += m.units.filter((u) => !u.shop).reduce((a, u) => a + u.area, 0);
+      q.net += Math.max(0, f.area - (f.n2A || 0) - f.core);
+      q.rest += m.check.rest || 0;
       f.units = m.units.length;
       f.excl = m.units.reduce((a, u) => a + u.area / 1.08, 0);
       f.corr = Math.max(0, f.area - (f.n2A || 0) - f.core - m.units.reduce((a, u) => a + u.area, 0));
       units += f.units; excl += f.excl; if (r.unit <= 60) small += f.units;
     }
     if (units) Object.assign(r, { units, excl, small, unitsFrom: 'plan' });
+    if (q.n) { q.eff = q.net ? q.uA / q.net : 0; r.qual = q; }
     C.delete(r);
   }
 
