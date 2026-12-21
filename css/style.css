@@ -995,3 +995,12 @@ body.home-mode { background: radial-gradient(1200px 600px at 50% -10%, #e4edff 0
   .card { border-radius: 0; box-shadow: none; border: 0; border-top: 1px solid var(--line-2); }
   .rv-sum { background: none; }
 }
+
+/* 선택 표시는 한 가지로: 탭 = 곧은 밑줄(모서리 없음), 목록 = 연한 파랑 바탕 + 파랑 글자(옆선 없음) */
+.sp-nav button, .subtabs button { border-radius: 0; }
+.sp-nav button.on, .sp-nav button[aria-selected="true"] { border-bottom-color: var(--accent); color: var(--accent-ink); }
+.sa-item.on, .addr-drop li.on { box-shadow: none; background: var(--accent-bg); color: var(--accent-ink); }
+.sa-item { border-radius: 6px; }
+/* 묶음 버튼(세그먼트): 바깥만 둥글게, 안쪽 칸은 각지게 */
+.seg, .sa-seg { border-radius: var(--r); overflow: hidden; }
+.seg button, .sa-seg button { border-radius: 0; }
