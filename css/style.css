@@ -163,6 +163,9 @@ textarea { width: 100%; height: auto; padding: 8px; font-family: var(--mono); fo
 .grid3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .grid4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .flags { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px 16px; padding: 10px 0 2px; }
+.flags .chk { display: flex; min-width: 0; font-size: 13px; line-height: 20px; }
+.flags .chk input { flex: none; width: 16px; height: 16px; margin: 0; }
+.flags .chk span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .radio-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 0; margin: 12px 0; border: 1px solid var(--line-2); }
 .rc { padding: 10px 14px; display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; cursor: pointer; background: var(--surface); }

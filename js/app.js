@@ -326,7 +326,7 @@
       </div>
       <h3 class="mt">지역 · 지구 · 구역</h3>
       <div class="flag-on">${s.flags.filter(AP.flagById).length ? s.flags.filter(AP.flagById).map((f) => `<span class="chip on">${esc(AP.flagById(f).name)}</span>`).join(' ') : '<span class="muted small">해당 없음 (주소 조회 시 자동 선택)</span>'}</div>
-      ${fold('site-flags', '지역·지구·구역 직접 고르기', `<div class="flags">${AP.FLAGS.map((f) => `<label class="chk"><input type="checkbox" data-flag="${f.id}" ${s.flags.includes(f.id) ? 'checked' : ''}> ${esc(f.name)}</label>`).join('')}</div>`, { sub: true, note: `${AP.FLAGS.length}개 항목 중 ${s.flags.length}개 해당` })}
+      ${fold('site-flags', '지역·지구·구역 직접 고르기', `<div class="flags">${AP.FLAGS.map((f) => `<label class="chk" title="${esc(f.name)}"><input type="checkbox" data-flag="${f.id}" ${s.flags.includes(f.id) ? 'checked' : ''}><span>${esc(f.short || f.name)}</span></label>`).join('')}</div>`, { sub: true, note: `${AP.FLAGS.length}개 항목 중 ${s.flags.length}개 해당` })}
       ${(s.zones || []).length > 1 && (s.zones || []).some((z) => (AP.zoneByCode(z.zone) || {}).group === '상업') ? `<label class="chk"><input type="checkbox" data-bind="site.stripCommercial" ${s.stripCommercial ? 'checked' : ''}> 도로변에 띠 모양으로 지정된 상업지역에 걸침 <span class="small muted">(국토계획법 시행령 제94조: 가중평균 기준 660㎡)</span></label>` : ''}
     </section>
 
