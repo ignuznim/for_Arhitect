@@ -7,7 +7,7 @@
  *      /api/parcel?pnu= | x=&y=     필지 정보 + 토지이용계획(용도지역·지구·구역) + 경계
  *      /api/parcelgeom?pnu=         필지 경계(경위도)
  *      /api/law?q=법령명            국가법령정보센터 법령 검색(시행일자)
- *      /api/gosi?q=구역명           토지이음 고시정보 목록(구역명 검색, 키 불필요)
+ *      /api/gosi?q=구역명&region=   토지이음 고시정보 + (서울) 서울도시공간포털 지구단위계획 고시 목록(키 불필요)
  *
  * 환경변수(.env 파일도 읽음):
  *   VWORLD_KEY     브이월드 오픈API 인증키 (https://www.vworld.kr)
@@ -182,20 +182,25 @@ function eucKr(str) {
 const unent = (s) => String(s).replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
   .replace(/&quot;/g, '"').replace(/&#(\d+);/g, (_, n) => String.fromCharCode(+n)).replace(/\s+/g, ' ').trim();
 function parseGosiList(html, base) {
+  // 토지이음 목록 행: <td>고시일</td><td title="고시번호">…</td><td><a href='gvGosiDet.jsp?seq=…' title='고시제목'>[구분] 고시제목</a></td><td title="담당기관">…</td>
   const items = [];
+  html = html.replace(/<!--[\s\S]*?-->/g, '');
   for (const tr of html.split(/<tr[\s>]/i).slice(1)) {
     const row = tr.split(/<\/tr>/i)[0];
-    const a = row.match(/<a[^>]+href=["']([^"']*gvGosiDet[^"']*)["'][^>]*>([\s\S]*?)<\/a>/i);
-    const on = row.match(/gvGosiDet[^'"]*?seq=(\d+)|fn_?[a-zA-Z]*\(\s*['"]?(\d{4,})['"]?/);
-    if (!a && !on) continue;
-    const cells = [...row.matchAll(/<td[^>]*>([\s\S]*?)<\/td>/gi)].map((m) => unent(m[1]));
-    const date = (cells.find((c) => /^\d{4}[-.]\d{1,2}[-.]\d{1,2}$/.test(c)) || (row.match(/\d{4}-\d{2}-\d{2}/) || [''])[0]).replace(/\./g, '-');
-    const title = a ? unent(a[2]) : cells.slice().sort((x, y) => y.length - x.length)[0] || '';
-    const no = cells.find((c) => /제?\s*\d{4}\s*-\s*\d+\s*호?|고시\s*제/.test(c) && c !== title) || '';
-    let url = a ? a[1].replace(/&amp;/g, '&') : `gvGosiDet.jsp?seq=${on[1] || on[2]}`;
+    const a = row.match(/<a[^>]+href=["']([^"']*gvGosiDet[^"']*)["'][^>]*?(?:title=["']([^"']*)["'])?[^>]*>([\s\S]*?)<\/a>/i);
+    if (!a) continue;
+    const cells = [...row.matchAll(/<td([^>]*)>([\s\S]*?)<\/td>/gi)].map((m) => ({ attr: m[1], text: unent(m[2]) }));
+    const date = ((cells.find((c) => /^\d{4}[-.]\d{1,2}[-.]\d{1,2}$/.test(c.text)) || {}).text || '').replace(/\./g, '-');
+    const raw = unent(a[3]);
+    const kind = (raw.match(/^\[([^\]]+)\]/) || [])[1] || '';
+    const title = unent(a[2] || '') || raw.replace(/^\[[^\]]+\]\s*/, '');
+    const noCell = cells.find((c) => c.text !== date && /제\s*\d{2,4}\s*-\s*\d+\s*호|고시\s*제/.test(c.text));
+    const no = noCell ? noCell.text : '';
+    const rest = cells.filter((c) => c !== noCell && c.text !== date && !c.text.includes(title.slice(0, 10)));
+    const org = (rest.pop() || {}).text || '';
+    let url = a[1].replace(/&amp;/g, '&');
     try { url = new URL(url, base).href; } catch (_) { /* 그대로 */ }
-    const org = cells.filter((c) => c && c !== title && c !== no && c !== date && !/^\d+$/.test(c)).pop() || '';
-    if (title) items.push({ date, no, title, org, url });
+    if (title) items.push({ date, no, title, kind, org, url });
   }
   return items;
 }
@@ -203,9 +208,9 @@ async function gosiSearch(q, pages = 3) {
   const base = 'https://www.eum.go.kr/web/gs/gv/gvGosiList.jsp';
   const all = [];
   for (let pageNo = 1; pageNo <= pages; pageNo++) {
-    const url = `${base}?pageNo=${pageNo}&zonenm=${eucKr(q)}&startdt=&enddt=&chrgorg=&selSggCd=&select2=&select_3=&gosino=&prj_nm=&prj_cat_cd=&geul_yn=&gihyung_yn=&silsi_yn=&mobile_yn=`;
+    const url = `${base}?pageNo=${pageNo}&listSize=50&zonenm=${eucKr(q)}&startdt=&enddt=&chrgorg=&selSggCd=&select2=&select_3=&gosino=&prj_nm=&prj_cat_cd=&geul_yn=&gihyung_yn=&silsi_yn=&mobile_yn=`;
     let r;
-    try { r = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0', Accept: 'text/html' } }); }
+    try { r = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0', Accept: 'text/html' }, signal: AbortSignal.timeout(25000) }); }
     catch (e) { throw new Error('토지이음에 접속하지 못했습니다(사이트 점검 또는 해외 접속 차단)'); }
     if (!r.ok) throw new Error(`토지이음 HTTP ${r.status}`);
     const buf = new Uint8Array(await r.arrayBuffer());
@@ -215,10 +220,51 @@ async function gosiSearch(q, pages = 3) {
     try { html = new TextDecoder(cs.toLowerCase()).decode(buf); } catch (_) { html = new TextDecoder('utf-8').decode(buf); }
     const items = parseGosiList(html, base);
     all.push(...items);
-    if (items.length < 10) break;
+    if (items.length < 50) break;
   }
+  return all.map((g) => ({ ...g, src: '토지이음' }));
+}
+
+/* ── 서울도시공간포털 지구단위계획 검색(공개 JSON) → 고시 목록(원문 PDF 포함) ── */
+async function seoulPlanSearch(q) {
+  const B = 'https://urban.seoul.go.kr';
+  const post = async (p, body) => {
+    const r = await fetch(B + p, { method: 'POST', signal: AbortSignal.timeout(25000), headers: { 'Content-Type': 'application/json; charset=UTF-8', Referer: B + '/view/map/main.html', 'User-Agent': 'Mozilla/5.0' }, body: JSON.stringify(body) });
+    if (!r.ok) throw new Error(`서울도시공간포털 HTTP ${r.status}`);
+    return r.json();
+  };
+  let d;
+  try { d = await post('/api/srch/integrated.json', { searchMode: 'map', searchGubun: 'mapSearch', classifyType: 'dstPlan', keywordList: [q], pageNo: 1, pageSize: 30 }); }
+  catch (e) { throw new Error(e.message.startsWith('서울') ? e.message : '서울도시공간포털에 접속하지 못했습니다'); }
+  const rows = ((d.dstPlan || {}).content || []).filter((c) => c.tnNtfc);
   const seen = new Set();
-  return { q, items: all.filter((g) => (seen.has(g.url) ? false : seen.add(g.url))), source: base };
+  const uniq = rows.filter((c) => (seen.has(c.tnNtfc.noticeCode) ? false : seen.add(c.tnNtfc.noticeCode)));
+  return Promise.all(uniq.slice(0, 30).map(async (c) => {
+    const n = c.tnNtfc;
+    let url = `${B}/view/map/main.html?searchTxt=${encodeURIComponent(q)}`;
+    try {
+      const dt = await post('/ntfc/getNtfcDt.json', { noticeCode: n.noticeCode });
+      const im = dt && dt.tnNtfcImage;
+      if (im && im.aImagePath && im.aImageName) url = `${B}/${im.aImagePath}/${encodeURIComponent(im.aImageName)}`;
+    } catch (_) { /* 원문 링크 없이 */ }
+    const site = (c.siteCodeNm && (c.siteCodeNm.siteName || c.siteCodeNm)) || '';
+    return {
+      date: String(n.noticeDate || c.firstDate || '').slice(0, 10), no: n.noticeNo ? `제${n.noticeNo}호` : (c.firstDateInfo || ''),
+      title: n.title || c.zoneName || '', org: typeof site === 'string' ? site : '', url, zone: c.zoneName || '', location: c.locationName || '', src: '서울도시공간포털',
+    };
+  }));
+}
+
+async function gosiAll(q, region) {
+  const items = [], errors = [];
+  const jobs = [gosiSearch(q).then((x) => items.push(...x)).catch((e) => errors.push(`토지이음: ${e.message}`))];
+  if (region === 'seoul') jobs.push(seoulPlanSearch(q).then((x) => items.push(...x)).catch((e) => errors.push(`서울도시공간포털: ${e.message}`)));
+  await Promise.all(jobs);
+  // 같은 고시(고시번호 숫자 + 고시일)는 하나로
+  const key = (g) => `${String(g.no).replace(/[^\d-]/g, '')}|${g.date}`;
+  const seen = new Map();
+  for (const g of items) { const k = key(g); if (!seen.has(k)) seen.set(k, g); else if (g.src === '서울도시공간포털') seen.set(k, { ...seen.get(k), url: g.url, src: '토지이음·서울' }); }
+  return { q, items: [...seen.values()], errors };
 }
 
 const server = http.createServer(async (req, res) => {
@@ -244,7 +290,7 @@ const server = http.createServer(async (req, res) => {
     if (u.pathname === '/api/gosi') {
       const q = (u.searchParams.get('q') || '').trim();
       if (!q) return send(res, 400, { error: '검색어(구역명)가 없습니다.' });
-      return send(res, 200, await gosiSearch(q));
+      return send(res, 200, await gosiAll(q, u.searchParams.get('region') || ''));
     }
     if (u.pathname.startsWith('/api/')) return send(res, 404, { error: 'unknown api' });
 

@@ -130,6 +130,7 @@
   const modCtx0 = { current: () => current(), save: (p) => save(p), toast: (m) => toast(m), render: () => render(), caps: () => state.caps || {} };
   AP.SiteGeo.bind(modCtx0);
   AP.Dupa.bind(modCtx0);
+  AP.Housing.bind(modCtx0);
   const modCtx = { current: () => current(), save: (p) => save(p), toast: (m) => toast(m), openSheet: (h) => openSheet(h), render: () => render(), go: (tab) => { state.tab = tab; render(); window.scrollTo(0, 0); } };
 
   /* 대지 3D 모형 (js/model/site3d.js — 대지 분석 페이지에서 처음 보일 때 불러옴) */
@@ -369,6 +370,7 @@
       </table>
       <p class="small muted">적용값 = 국토계획법(법률)·시행령·조례·지구단위계획 상한 중 가장 작은 값(굵게 표시). 완화 규정(공개공지, 기부채납, 지구단위계획 인센티브 등)은 반영되지 않았습니다.</p>
     </section>
+    ${AP.Housing.card(p)}
     <section class="card">
       <h3>3. 검토 규모</h3>
       <table class="kv">

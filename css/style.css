@@ -815,3 +815,21 @@ em.b-model.st-ok { background: #fff; border: 1.5px dashed #9a7b3f; width: 5px; h
 .dupa-hist td:nth-child(4) { width: 30%; }
 .dupa-hist td:nth-child(5), .dupa-hist td:nth-child(6), .dupa-hist td:nth-child(7) { width: 8%; }
 .dupa-hist td:nth-child(3) select { width: 100%; }
+.dupa .chip { border: 1px solid var(--line-2); background: var(--surface); padding: 1px 8px; font-size: 12px; border-radius: 999px; cursor: pointer; }
+.dupa .chip.on { background: var(--ink, #1f2a37); color: #fff; border-color: transparent; }
+/* 주거 공급 촉진 사업 검토 */
+.housing .hs-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 6px 14px; margin: 8px 0; font-size: 13px; }
+.housing .hs-grid label { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+.housing .hs-grid select, .housing .hs-in input { max-width: 120px; }
+.housing .hs-in { display: inline-flex; align-items: center; gap: 3px; }
+.housing .hs-in input { width: 80px; }
+.housing .hs-in i { font-style: normal; color: var(--muted); font-size: 12px; }
+.housing .hs-prog { border-top: 1px solid var(--line); padding: 8px 0; }
+.housing .hs-prog summary { cursor: pointer; line-height: 1.6; }
+.housing .hs-prog table { margin: 6px 0; }
+.hs-st { font-size: 12px; font-weight: 600; white-space: nowrap; }
+span.hs-st { padding: 1px 8px; border-radius: 999px; margin: 0 4px; }
+span.hs-st.ok { background: #e3f1e6; color: #1f6b35; }
+span.hs-st.chk { background: #fbf1d9; color: #8a5a00; }
+span.hs-st.no { background: #f6e0de; color: #9b2c22; }
+td.hs-st.ok { color: #1f6b35; } td.hs-st.chk { color: #8a5a00; } td.hs-st.no { color: #9b2c22; }
