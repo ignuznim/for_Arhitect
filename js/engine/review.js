@@ -189,6 +189,23 @@ AP.Review = {
     let frac = 0;
     for (const u of planUses) {
       if (!u.area && !AP.isHousing(u.use)) continue;
+      if (u.kind === 'offi') {
+        // 오피스텔: 주차장법 시행령 별표1 — 주택건설기준 등에 관한 규정 제27조 제1항 방식(호실·전용면적)
+        const hp = val('parking.housing'), n = num(u.units) || 0, ex = num(u.excl) || 0, sm = num(u.small) || 0;
+        if (n && ex) {
+          const tier = s.region === 'seoul' ? 'special' : region && region.metro ? 'metro' : 'city';
+          const avg = ex / n, per = avg <= 85 ? hp.tiers[tier][0] : hp.tiers[tier][1];
+          const c = Math.max(ex / per, (n - sm) * hp.perUnit + sm * hp.perSmallUnit);
+          pk.items.push({ name: '오피스텔', area: num(u.area), unit: `호실 ${n}실 · 전용 ${round(ex, 1)}㎡ — 전용합계 ${per}㎡당 1대 vs 실당 1대(60㎡ 이하 0.7)`, count: round(c, 2) });
+          frac += c;
+        } else {
+          const unit = (seoulP && seoulP.off) || lawP.off;
+          const c = (num(u.area) || 0) / unit;
+          pk.items.push({ name: '오피스텔(호실 미입력)', area: num(u.area), unit: `${unit}㎡당 1대 — 호실·전용면적을 넣으면 주택 기준으로 산정`, count: round(c, 2) });
+          frac += c;
+        }
+        continue;
+      }
       if (u.use === 'det') {
         const r = lawP.det; const a = num(u.area) || 0;
         const c = a <= r.base ? 0 : a <= r.first ? 1 : 1 + (a - r.first) / r.per;

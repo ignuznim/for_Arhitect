@@ -97,12 +97,13 @@
       ['review', '02', '법규 · 규모 검토', '건폐율·용적률·높이·주차·인허가 판정·주거 사업'],
       ['studio', '03', '대지 분석 · 매스', '교통·상권·일조·3D 매스 스터디'] ] },
     { g: '2 설계', items: [
-      ['program', '04', '프로그램 · 평면', '실 구성·면적표'],
-      ['parking', '05', '주차 계획', '주차 대수·배치'],
-      ['drawings', '06', '도면 목록 · 발행', '도면 목록·표제란·발행 기록'] ] },
+      ['siteplan', '04', '배치 계획 · 개요', '법규 자동 배치·코어·용도별 최대안·건축개요'],
+      ['program', '05', '프로그램 · 평면', '실 구성·면적표'],
+      ['parking', '06', '주차 계획', '지하 이격·주차 배치'],
+      ['drawings', '07', '도면 목록 · 발행', '도면 목록·표제란·발행 기록'] ] },
     { g: '3 인허가 · 사업 관리', items: [
-      ['schedule', '07', '인허가 일정 · 체크리스트', '개략 공정표·단계별 할 일'],
-      ['records', '08', '협의 · 기록 · 비용', '보완·협의 기록·연락처·비용'] ] },
+      ['schedule', '08', '인허가 일정 · 체크리스트', '개략 공정표·단계별 할 일'],
+      ['records', '09', '협의 · 기록 · 비용', '보완·협의 기록·연락처·비용'] ] },
     { g: '관리', foot: true, items: [
       ['law', 'DB', '법규 기준 · DB', '적용 기준일·조항 버전·개정 현황'],
       ['settings', 'SET', '프로젝트 · 설정', '내보내기·저장소·외부 연결'] ] },
@@ -162,7 +163,7 @@
     $('#pageTitle').textContent = state.tab === 'report' ? '법규 검토 보고서' : nav.name || '';
     $('#ctx').innerHTML = contextBar(p);
     const view = $('#view');
-    const fn = { home: viewHome, site: viewSite, review: viewReview, report: viewReport, schedule: viewSchedule, records: viewRecords, drawings: viewDrawings, studio: viewMod, parking: viewMod, program: viewMod, law: viewLaw, settings: viewSettings }[state.tab] || viewSite;
+    const fn = { home: viewHome, site: viewSite, review: viewReview, report: viewReport, schedule: viewSchedule, records: viewRecords, drawings: viewDrawings, studio: viewMod, siteplan: viewMod, parking: viewMod, program: viewMod, law: viewLaw, settings: viewSettings }[state.tab] || viewSite;
     view.innerHTML = fn(p) + (['studio', 'report', 'home'].includes(state.tab) ? '' : stepNav());
     document.body.classList.toggle('home-mode', state.tab === 'home');
     if (state.focusAddr) {
@@ -214,7 +215,7 @@
   }
 
   /* 대지 분석 · 주차 계획 · 평면 구성 — 각 모듈이 #modroot 안을 직접 그리고 이벤트를 처리 */
-  const MODS = { studio: 'SitePage', parking: 'Parking', program: 'Program' };
+  const MODS = { studio: 'SitePage', siteplan: 'SitePlan', parking: 'Parking', program: 'Program' };
   function viewMod() { return '<div id="modroot" class="modroot"></div>'; }
   const modCtx0 = { current: () => current(), save: (p) => save(p), toast: (m) => toast(m), render: () => render(), caps: () => state.caps || {} };
   AP.SiteGeo.bind(modCtx0);

@@ -1061,3 +1061,28 @@ main { min-width: 0; }
 @media (hover: none) {
   .tabs button:hover { background: none; }
 }
+
+/* ── 04 배치 계획 · 개요 ─────────────────────────── */
+.sp .sp-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+.sp .sp-grid > .card { margin: 0 0 14px; }
+.sp-fig { border: 1px solid var(--line); border-radius: 6px; background: #fff; overflow: hidden; margin: 6px 0 10px; }
+.sp-fig svg { display: block; width: 100%; height: auto; max-height: 620px; }
+.sp-fig.sec svg { max-height: 260px; }
+.sp-edge { cursor: pointer; }
+.sp-edge:hover circle { stroke-width: 2.5; }
+.sp-cmp tbody tr[data-sp-sel] { cursor: pointer; }
+.sp-cmp tbody tr[data-sp-sel]:hover { background: var(--accent-bg); }
+.sp-cmp tbody tr.on { background: var(--accent-bg); box-shadow: inset 3px 0 0 var(--accent); }
+.sp-cmp tbody tr.sp-off td { color: var(--muted); }
+.sp-cmp td, .sp-cmp th { white-space: nowrap; }
+.sp-ov th { width: 9.5em; text-align: left; white-space: nowrap; }
+.sp-ov td { word-break: keep-all; }
+.sp-zone .sum td { font-weight: 600; border-top: 1px solid var(--line-2); }
+.chip.ok { border-color: #16a34a; color: #15803d; background: #ecfdf3; }
+.ok-dot { color: #15803d; font-size: 12px; }
+.warn-box { background: var(--warn-bg); border-left: 3px solid var(--warn); padding: 6px 10px; margin-top: 10px; font-size: 12px; color: var(--warn); }
+.warn-box p { margin: 2px 0; }
+input.w5 { width: 5.5em; }
+.lg { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin: 0 4px 0 8px; vertical-align: -1px; }
+@media (max-width: 1100px) { .sp .sp-grid { grid-template-columns: 1fr; } }
+.sp td.nw, .sp th { white-space: nowrap; }

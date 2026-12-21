@@ -365,7 +365,7 @@ AP.Program = (() => {
               ${sel.byUse.map((u) => `<tr><td><i class="pg-sw" style="background:${prof(u.use).color}"></i>${esc(useName(u.use))}</td><td class="num">${fmt(u.net, 0)}㎡</td><td class="num">${fmt(u.gross, 0)}㎡</td><td class="num">${u.units || '-'}</td></tr>`).join('')}
             </tbody></table>
             <div class="row gap wrap"><button class="primary" data-pg="apply">이 안을 법규 검토에 반영</button><button data-pg="svg">평면 SVG</button><button data-pg="png">평면 PNG</button><button data-pg="stack-svg">적층 SVG</button></div>
-            <p class="small muted">반영: 용도별 면적(공용 안분), 지상 층수, 지상 연면적, 건축면적, 높이, 세대수·전용 합계(주거). 02 법규 검토와 06 도면 목록이 이 값을 씁니다.</p>
+            <p class="small muted">반영: 용도별 면적(공용 안분), 지상 층수, 지상 연면적, 건축면적, 높이, 세대수·전용 합계(주거). 02 법규 검토와 07 도면 목록이 이 값을 씁니다.</p>
           </div>
         </div>
       </section>

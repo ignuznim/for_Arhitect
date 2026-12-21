@@ -1,5 +1,5 @@
 /* 주차 계획 (중간설계)
- *  평면(DXF · 이미지 · 사각형 · 대지 경계)을 넣으면 직각 주차 구획을 자동 배치하고 법정 대수와 비교한다.
+ *  평면(대지 경계에서 지하 이격 거리만큼 들인 지하층 외곽 · DXF · 이미지)을 넣으면 직각 주차 구획을 자동 배치하고 법정 대수와 비교한다.
  *  - 주차단위구획: 일반 2.5×5.0, 확장형 2.6×5.2, 장애인 3.3×5.0, 차로 6.0m(직각주차)
  *  - 배치: 주 방향(긴 변 2개와 그 직각) × 모듈 오프셋 × 연결 차로 위치를 훑어 가장 많이 놓이는 안
  *  - 결과는 개략 배치(계획 검토용) — 램프·기둥 경간·회전 반경은 설계 도면에서 확정
@@ -20,8 +20,8 @@ AP.Parking = (() => {
   function settings(p) {
     p.pk = p.pk || {};
     const k = p.pk;
-    k.src = k.src || 'rect';
-    k.rect = k.rect || { w: 45, d: 32 };
+    if (!k.src || k.src === 'rect') k.src = 'site'; // 사각형 입력은 없앰 → 대지 경계(지하)
+    delete k.rect;
     k.opt = Object.assign({ aisle: 6, ext: 30, dis: 3, ev: 5, floors: '', fh: 3.6, angle: 'auto' }, k.opt || {});
     k.unit = k.unit || 'auto';
     return k;
@@ -183,14 +183,16 @@ AP.Parking = (() => {
   /* 현재 입력에서 경계(m)·장애물·배경선·진입점 */
   function geometry(p) {
     const k = settings(p), st = S.store || {};
-    if (k.src === 'rect') {
-      const w = Math.max(5, +k.rect.w || 0), d = Math.max(5, +k.rect.d || 0);
-      return { B: [[0, 0], [w, 0], [w, d], [0, d]], holes: (k.rholes || []).map((h) => h.r), bg: [], E: k.entry || [w / 2, 0], unit: 1, off: [0, 0] };
-    }
     if (k.src === 'site') {
       const r = st.site;
       if (!r) return null;
-      return { B: r, holes: (k.rholes || []).map((h) => h.r), bg: [], E: k.entry || r[0], unit: 1, off: [0, 0] };
+      // 지하층 외곽 = 대지 경계에서 지하 이격 거리만큼 안으로(04 배치 계획과 같은 값)
+      const sp = AP.SitePlan ? AP.SitePlan.settings(p) : { bsmt: 1 };
+      const bs = Math.max(0, +sp.bsmt || 0);
+      const B = bs ? AP.Plan.inset(r, bs) : r;
+      const ap = sp.applied || null;
+      const auto = ap ? (ap.cores || []).concat(ap.ramp ? [ap.ramp] : []) : [];
+      return { B, site: r, bsmt: bs, holes: auto.concat((k.rholes || []).map((h) => h.r)), autoHoles: auto.length, bg: [], E: k.entry || (ap && ap.E) || B[0], unit: 1, off: [0, 0], applied: ap };
     }
     if (k.src === 'dxf') {
       const dx = st.dxf;
@@ -220,7 +222,7 @@ AP.Parking = (() => {
   /* ── 그림 ─────────────────────────────────────── */
   function svgOf(p, G, r, opt = {}) {
     const k = settings(p);
-    const [x0, y0, x1, y1] = bbox(G.B);
+    const [x0, y0, x1, y1] = bbox(G.site || G.B);
     const pad = Math.max(x1 - x0, y1 - y0) * 0.06 + 2;
     const W = x1 - x0 + pad * 2, H = y1 - y0 + pad * 2, u = Math.max(W, H) / 900;
     const vb = `${x0 - pad} ${-y1 - pad} ${W} ${H}`;
@@ -234,6 +236,7 @@ AP.Parking = (() => {
     }
     if (G.bg && G.bg.length) b += `<path d="${G.bg.map((l) => `M${l[0].toFixed(2)} ${(-l[1]).toFixed(2)}L${l[2].toFixed(2)} ${(-l[3]).toFixed(2)}`).join('')}" stroke="#b9bdc2" stroke-width="${0.6 * u}" fill="none"/>`;
     b += poly(G.B, `fill="#f6f6f4" fill-opacity="${G.img ? 0.35 : 1}" stroke="#23272d" stroke-width="${2.2 * u}"`);
+    if (G.site) b += poly(G.site, `fill="none" stroke="#c0392b" stroke-width="${1.4 * u}" stroke-dasharray="${8 * u} ${3 * u} ${2 * u} ${3 * u}"`);
     if (r) {
       b += r.aisles.map((a) => poly(rectPts(a), 'fill="#e9ebee" stroke="none"')).join('');
       // 연결 차로(경계 안만 보이도록 경계로 자름)
@@ -285,13 +288,24 @@ AP.Parking = (() => {
   }
 
   /* ── 화면 ─────────────────────────────────────── */
-  const SRC = [['rect', '사각형'], ['site', '대지 경계(지상)'], ['dxf', 'CAD 평면(DXF·DWG)'], ['img', '평면 이미지']];
+  const SRC = [['site', '대지 경계(지하)'], ['dxf', 'CAD 평면(DXF·DWG)'], ['img', '평면 이미지']];
   function compute(p) {
     const k = settings(p), G = geometry(p);
     if (!G || G.err || G.need) return { G, r: null };
-    const sig = JSON.stringify([k.src, k.rect, k.opt, k.entry, k.rholes, k.unit, k.bLayer, k.hLayers, k.img && k.img.B, S.store && S.store.sig, k.src === 'site' && S.store && S.store.site]);
+    const sig = JSON.stringify([k.src, k.opt, k.entry, k.rholes, k.unit, k.bLayer, k.hLayers, k.img && k.img.B, S.store && S.store.sig, k.src === 'site' && [G.B, G.holes]]);
     if (S.resKey !== sig) { S.resKey = sig; S.res = layout(G.B, G.holes, G.E, k.opt); }
     return { G, r: S.res };
+  }
+
+  /* 대지 경계(지하) 입력 — 지하 이격 거리 검토 */
+  function siteBox(p, G) {
+    const sp = AP.SitePlan ? AP.SitePlan.settings(p) : { bsmt: 1 };
+    const A0 = G && G.site ? Math.abs(F.area(G.site)) : 0, A1 = G && G.B ? Math.abs(F.area(G.B)) : 0;
+    const ap = G && G.applied;
+    return `<label class="fld"><span>지하 이격 거리</span><input type="number" step="0.1" min="0" data-pk-bsmt value="${esc(sp.bsmt)}"><em>m</em></label>
+      ${G && G.site ? `<p class="small">대지 경계 ${fmt(A0, 1)}㎡ → 지하층 외곽 ${fmt(A1, 1)}㎡ (둘레 ${fmt(G.site.reduce((a, q, i) => a + F.dist(q, G.site[(i + 1) % G.site.length]), 0), 1)}m × ${fmt(G.bsmt, 2)}m 들임)</p>` : ''}
+      <p class="small muted">지하층은 건축선을 넘을 수 있으나(건축법 제47조 단서) 인접 대지 경계는 넘을 수 없습니다. 흙막이 벽체·시공 여유로 통상 1.0~1.5m 띄웁니다. 대지 경계는 01 대지 정보의 지적(또는 계획 경계)입니다.</p>
+      ${ap ? `<p class="small">04 배치 계획 적용안의 코어 ${(ap.cores || []).length}개${ap.ramp ? '·경사로' : ''}를 장애물로 뺐습니다. <button class="link" data-pk="go-siteplan">배치 계획 보기</button></p>` : '<p class="small muted">04 배치 계획에서 안을 적용하면 코어·경사로 위치가 자동으로 장애물로 들어갑니다. <button class="link" data-pk="go-siteplan">배치 계획으로</button></p>'}`;
   }
 
   function html(p) {
@@ -299,7 +313,7 @@ AP.Parking = (() => {
     const req = rv.parking ? rv.parking.total : 0;
     const { G, r } = compute(p);
     const fl = Math.max(1, Math.round(+o.floors || 0) || 1);
-    const per = r ? r.n : 0, cap = per * (k.src === 'site' ? 1 : fl);
+    const per = r ? r.n : 0, cap = per * fl;
     const needFl = per ? Math.ceil(req / per) : null;
     const area = G && G.B ? Math.abs(F.area(G.B)) : 0;
     const tool = S.tool;
@@ -313,7 +327,7 @@ AP.Parking = (() => {
       figure = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 ${-im.h} ${im.w} ${im.h}" class="pk-svg" data-imgpx="1"><image href="${im.url}" x="0" y="${-im.h}" width="${im.w}" height="${im.h}"/>${S.cal.map((q) => `<circle cx="${q[0]}" cy="${-q[1]}" r="${im.w / 150}" fill="#c0392b"/>`).join('')}</svg>`;
     } else if (G && G.B) figure = svgOf(p, G, r, { draft, labels: k.labels !== false });
     else if (G && G.need === 'boundary') figure = svgOf(p, { B: [[0, 0], [S.store.img.w * k.img.scale, 0], [S.store.img.w * k.img.scale, S.store.img.h * k.img.scale], [0, S.store.img.h * k.img.scale]], holes: [], img: true, E: null }, null, { draft, dimImg: true });
-    const msg = G && G.err ? G.err : !G ? (k.src === 'dxf' ? 'DXF·DWG 평면을 넣어 주세요(끌어다 놓기 가능).' : k.src === 'img' ? '평면 이미지(PNG·JPG)를 넣어 주세요.' : k.src === 'site' ? '대지 경계를 불러오지 못했습니다. 3D 모형에서 브이월드 지적을 불러오거나 01 대지에 대지면적을 입력하세요.' : '')
+    const msg = G && G.err ? G.err : !G ? (k.src === 'dxf' ? 'DXF·DWG 평면을 넣어 주세요(끌어다 놓기 가능).' : k.src === 'img' ? '평면 이미지(PNG·JPG)를 넣어 주세요.' : k.src === 'site' ? '대지 경계를 불러오지 못했습니다. 01 대지 정보에서 필지를 조회하거나 대지면적을 입력하세요.' : '')
       : G.need === 'scale' ? '① 축척 맞추기: [축척 두 점]을 누르고 평면에서 길이를 아는 두 점(예: 기둥 중심 간 8.4m)을 클릭하세요.'
         : G.need === 'boundary' ? '② [주차 영역 그리기]로 주차장 외곽을 차례로 클릭하고, 첫 점을 다시 누르거나 [닫기]로 마칩니다.' : '';
     const opt = (arr, v) => arr.map(([a, n]) => `<option value="${a}" ${String(v) === String(a) ? 'selected' : ''}>${n}</option>`).join('');
@@ -323,8 +337,6 @@ AP.Parking = (() => {
         <section class="card">
           <h3>평면 입력</h3>
           <div class="seg seg-wrap">${SRC.map(([id, n]) => `<button class="${k.src === id ? 'on' : ''}" data-pk="src" data-id="${id}">${n}</button>`).join('')}</div>
-          ${k.src === 'rect' ? `<div class="grid2"><label class="fld"><span>가로</span><input type="number" step="any" data-pkf="rect.w" value="${esc(k.rect.w)}"><em>m</em></label><label class="fld"><span>세로</span><input type="number" step="any" data-pkf="rect.d" value="${esc(k.rect.d)}"><em>m</em></label></div>
-            <p class="small muted">지하 주차층 바닥(코어·램프 제외 전)을 사각형으로 가정합니다. 코어·기둥은 [장애물 추가]로 넣으세요.</p>` : ''}
           ${k.src === 'dxf' ? `<label class="btn block">DXF·DWG 평면 불러오기<input type="file" accept=".dxf,.dwg" data-pk-file="dxf" hidden></label>
             ${S.store && S.store.dxf ? `<p class="small">${esc(S.store.dxf.name)} · 레이어 ${G && G.layers ? G.layers.length : 0}개${G && G.area ? ` · 외곽 ${fmt(G.area, 0)}㎡` : ''}</p>
             <label class="fld"><span>외곽선 레이어</span><select data-pkf="bLayer"><option value="">자동(가장 큰 닫힌 선)</option>${(G && G.layers || []).map((l) => `<option ${k.bLayer === l ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
@@ -334,7 +346,7 @@ AP.Parking = (() => {
             ${S.store && S.store.img ? `<div class="seg seg-wrap">${toolBtn('scale', '축척 두 점')}${toolBtn('boundary', '주차 영역 그리기')}</div>
               ${k.img && k.img.scale ? `<p class="small">축척 1px = ${fmt(k.img.scale * 1000, 1)}mm ${k.img.B ? `· 영역 ${fmt(Math.abs(F.area(k.img.B)), 0)}㎡` : ''}</p>` : ''}` : ''}
             <p class="small muted">스캔·캡처한 평면도 위에 직접 그립니다. 이미지는 이 브라우저에만 보관됩니다.</p>` : ''}
-          ${k.src === 'site' ? '<p class="small muted">3D 모형의 지적 경계(없으면 대지면적 정사각형)로 지상 주차를 검토합니다. 건물 자리는 [장애물 추가]로 빼세요.</p>' : ''}
+          ${k.src === 'site' ? siteBox(p, G) : ''}
           ${G && G.B ? `<div class="seg seg-wrap">${toolBtn('entry', '진입 위치')}${toolBtn('hole', '장애물 추가')}${(k.rholes || []).length ? '<button data-pk="clear-holes">장애물 지우기</button>' : ''}</div>` : ''}
           ${S.pts.length ? `<div class="row gap"><button class="primary" data-pk="close">닫기 (${S.pts.length}점)</button><button data-pk="undo">한 점 취소</button><button data-pk="cancel">취소</button></div>` : ''}
         </section>
@@ -346,7 +358,7 @@ AP.Parking = (() => {
             <label class="fld"><span>확장형 비율</span><input type="number" step="1" data-pkf="opt.ext" value="${esc(o.ext)}"><em>%</em></label>
             <label class="fld"><span>장애인 비율</span><input type="number" step="0.5" data-pkf="opt.dis" value="${esc(o.dis)}"><em>%</em></label>
             <label class="fld"><span>전기차 비율</span><input type="number" step="1" data-pkf="opt.ev" value="${esc(o.ev)}"><em>%</em></label>
-            ${k.src !== 'site' ? `<label class="fld"><span>주차층 수</span><input type="number" step="1" min="1" data-pkf="opt.floors" value="${esc(o.floors)}" placeholder="${needFl || 1}"><em>층</em></label>` : ''}
+            ${true ? `<label class="fld"><span>주차층 수</span><input type="number" step="1" min="1" data-pkf="opt.floors" value="${esc(o.floors)}" placeholder="${needFl || 1}"><em>층</em></label>` : ''}
           </div>
           <p class="small muted">직각주차 기준(주차장법 시행규칙): 일반 2.5×5.0m, 확장형 2.6×5.2m, 장애인 3.3×5.0m, 차로 6.0m. 확장형 의무 비율·장애인·전기차 비율은 규모와 조례에 따라 다르니 확인하세요.</p>
         </section>
@@ -354,21 +366,21 @@ AP.Parking = (() => {
       <div class="pk-main">
         <section class="card">
           <div class="ck-summary pk-stats">
-            <div class="stat"><span>배치 대수</span><b>${r ? per : '-'}</b><small>${k.src === 'site' ? '지상' : '층당'}</small></div>
-            ${k.src !== 'site' ? `<div class="stat"><span>${fl}개 층 합계</span><b>${r ? cap : '-'}</b><small>대</small></div>` : ''}
+            <div class="stat"><span>배치 대수</span><b>${r ? per : '-'}</b><small>층당</small></div>
+            ${true ? `<div class="stat"><span>${fl}개 층 합계</span><b>${r ? cap : '-'}</b><small>대</small></div>` : ''}
             <div class="stat ${req && r ? (cap >= req ? 'ok' : 'bad') : ''}"><span>법정 대수</span><b>${req || '-'}</b><small>${req ? (r ? (cap >= req ? `충족 (+${cap - req})` : `부족 ${req - cap}대`) : '') : '02 법규 검토에 용도·면적 입력'}</small></div>
-            ${r && k.src !== 'site' ? `<div class="stat"><span>필요 주차층</span><b>${needFl || '-'}</b><small>층(이 평면 기준)</small></div>` : ''}
+            ${r ? `<div class="stat"><span>필요 주차층</span><b>${needFl || '-'}</b><small>층(이 평면 기준)</small></div>` : ''}
             ${r ? `<div class="stat"><span>대당 면적</span><b>${fmt(area / Math.max(1, per), 1)}</b><small>㎡/대 (통상 30~35)</small></div>` : ''}
           </div>
           ${r ? `<p class="small">구획: 일반 ${r.count.std} · 확장형 ${r.count.ext}${per ? ` (${fmt(r.count.ext / per * 100, 0)}%)` : ''} · 장애인 ${r.count.dis} · 전기차 ${r.count.ev} · 방향 ${fmt(((r.th * 180 / Math.PI) % 180 + 180) % 180, 0)}°
-            ${k.src !== 'site' && +o.floors !== 0 && fl > 0 ? ` · 램프(직선 17%) 약 ${fmt((+o.fh || 3.6) / 0.17, 1)}m 필요` : ''}</p>` : ''}
+            ${+o.floors !== 0 && fl > 0 ? ` · 램프(직선 17%) 약 ${fmt((+o.fh || 3.6) / 0.17, 1)}m 필요` : ''}</p>` : ''}
           ${msg ? `<p class="warn-line">${esc(msg)}</p>` : ''}
           <div class="pk-fig ${tool ? 'picking' : ''}">${figure || '<div class="pk-drop">평면을 여기로 끌어다 놓을 수 있습니다 (DXF · DWG · PNG · JPG)</div>'}</div>
           <div class="row gap wrap">
             <label class="chk"><input type="checkbox" data-pkf="labels" ${k.labels !== false ? 'checked' : ''}> 번호 표시</label>
             <span class="grow"></span>
             <button data-pk="svg" ${r ? '' : 'disabled'}>SVG</button><button data-pk="png" ${r ? '' : 'disabled'}>PNG</button><button class="primary" data-pk="dxf" ${r ? '' : 'disabled'}>DXF (구획·차로)</button>
-            <button data-pk="apply" ${r && k.src !== 'site' ? '' : 'disabled'} title="02 법규 검토의 지하 층수에 반영">지하 층수 반영</button>
+            <button data-pk="apply" ${r ? '' : 'disabled'} title="02 법규 검토의 지하 층수에 반영">지하 층수 반영</button>
           </div>
           <p class="small muted">자동 배치는 개략 검토용입니다. 기둥 경간(통상 8.1~8.4m에 3대), 회전 반경, 램프·경사로, 보행 통로는 설계에서 확정하세요.</p>
         </section>
@@ -468,6 +480,7 @@ AP.Parking = (() => {
     if (act === 'undo') { S.pts.pop(); return draw(); }
     if (act === 'cancel') { S.pts = []; S.tool = null; return draw(); }
     if (act === 'clear-holes') { k.rholes = []; S.ctx.save(p); return draw(); }
+    if (act === 'go-siteplan') return S.ctx.go('siteplan');
     const { G, r } = compute(p);
     if (!r) return;
     const nm = `${p.name}_주차계획`;
@@ -483,11 +496,11 @@ AP.Parking = (() => {
   function onChange(e) {
     const t = e.target, p = p_(), k = settings(p);
     if (t.dataset.pkFile && t.files[0]) return openFile(t.files[0]);
+    if (t.hasAttribute('data-pk-bsmt')) { AP.SitePlan.settings(p).bsmt = t.value; S.ctx.save(p); return draw(); }
     if (t.dataset.pkf) {
       const ks = t.dataset.pkf.split('.'); let o = k;
       for (let i = 0; i < ks.length - 1; i++) o = o[ks[i]];
       o[ks[ks.length - 1]] = t.type === 'checkbox' ? t.checked : t.value;
-      if (t.dataset.pkf === 'rect.w' || t.dataset.pkf === 'rect.d') k.entry = null;
       S.ctx.save(p); draw();
     }
   }
