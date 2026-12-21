@@ -137,23 +137,29 @@ AP.SPFloor = (() => {
     const free = new Set([...keys].filter((k) => { const [u, v] = k.split(':').map(Number); return !inCore(u, v); }));
     // 북쪽이 v 큰 쪽인지
     const dW = Bs.toW(0, 1), northIsHighV = dW[1] > 0;
-    const units = [], rooms = [], corrs = [];
+    const units = [], rooms = [], corrs = [], shops = [];
     const isUnitUse = (sc.housing || sc.kind === 'offi') && f.use === sc.use && !f.pil;
-    const rest = new Set(free);
+    // 주상복합 주거층 안 근린생활 칸(f.n2)은 따로 나눔
+    const groups = f.n2 && isUnitUse ? [[...free].filter((k) => !f.n2.has(k)), [...free].filter((k) => f.n2.has(k))] : [[...free]];
     const minB = Math.ceil(4 / st);
-    for (let it = 0; it < 14; it++) {
-      const R = maxRect(rest, minB);
-      if (!R || (R[2] - R[0]) * (R[3] - R[1]) * st * st < 24) break;
-      for (let u = R[0]; u < R[2]; u++) for (let v = R[1]; v < R[3]; v++) rest.delete(K(u, v));
-      rooms.push(R.map((x) => x * st));
-    }
-    const restA = rest.size * st * st;
+    let restA = 0;
+    groups.forEach((g, gi) => {
+      const rest = new Set(g);
+      for (let it = 0; it < 14; it++) {
+        const R = maxRect(rest, minB);
+        if (!R || (R[2] - R[0]) * (R[3] - R[1]) * st * st < 24) break;
+        for (let u = R[0]; u < R[2]; u++) for (let v = R[1]; v < R[3]; v++) rest.delete(K(u, v));
+        const rc = R.map((x) => x * st); if (gi) rc.shop = true;
+        rooms.push(rc);
+      }
+      restA += rest.size * st * st;
+    });
     const cuts = [];
     let shop = 0;
     for (const rc of rooms) {
       const ar = (rc[2] - rc[0]) * (rc[3] - rc[1]);
       if (f.pil) continue;
-      if (isUnitUse) {
+      if (isUnitUse && !rc.shop) {
         const A = (r.unit || 26) * 1.08;
         const dv = subdivide(rc, { A, depth: sc.kind === 'offi' ? 6.6 : AP.SPHousing.depthOf(r.unit || 59) }, northIsHighV);
         if (dv.corr) { M.rect('A-CORR', dv.corr, { fill: '#f1f3f6' }); corrs.push({ r: dv.corr, kind: dv.kind }); }
@@ -166,7 +172,7 @@ AP.SPFloor = (() => {
           cuts.push(dv.alongU ? u.r[2] : null);
         }
         for (const q of dv.parts) M.rect('A-UNIT', q, { fill: '#f7f7f5', label: '공용' });
-      } else if (f.use === 'n2') {
+      } else if (f.use === 'n2' || rc.shop) {
         const alongU = rc[2] - rc[0] >= rc[3] - rc[1], len = alongU ? rc[2] - rc[0] : rc[3] - rc[1];
         const n = Math.max(1, Math.round(len / 7)), ww = len / n;
         for (let i = 0; i < n; i++) {
@@ -175,7 +181,7 @@ AP.SPFloor = (() => {
           M.rect('A-UNIT', q, { fill: '#fff6e8' });
           M.text('A-TEXT', [(q[0] + q[2]) / 2, (q[1] + q[3]) / 2], `근생 ${shop}`, 0.5);
           M.text('A-TEXT', [(q[0] + q[2]) / 2, (q[1] + q[3]) / 2 - 0.75], `${fmt((q[2] - q[0]) * (q[3] - q[1]), 1)}㎡`, 0.38, { fill: '#64748b' });
-          units.push({ r: q, area: (q[2] - q[0]) * (q[3] - q[1]), shop: true });
+          (isUnitUse ? shops : units).push({ r: q, area: (q[2] - q[0]) * (q[3] - q[1]), shop: true });
         }
       } else {
         M.rect('A-UNIT', rc, { fill: '#f3f6fb' });
@@ -213,7 +219,8 @@ AP.SPFloor = (() => {
     if (!check.compOK) check.issues.push(`방화구획 ${fmt(comp.max, 0)}㎡ > ${fmt(limit, 0)}㎡`);
     if (unitIssue) check.issues.push('호실을 나눌 수 있는 판이 없음');
     if (check.stairs < check.stairsReq) check.issues.push(`직통계단 ${check.stairs}/${check.stairsReq}개소`);
-    return { M, check, units, cores: cd, comp };
+    if (shops.length) check.shops = shops.length;
+    return { M, check, units, shops, cores: cd, comp };
   }
 
   /* 방화구획: 띠로 나누고, 가까운 호실 경계(±3m)에 맞춤 */
@@ -375,7 +382,7 @@ AP.SPFloor = (() => {
 
   /* ── 층 목록(같은 평면은 묶음) ───────────────── */
   const band = (k) => (k >= 16 ? 'X' : k >= 11 ? 'H' : k >= 4 ? 'M' : k >= 2 ? 'L' : 'G');
-  function sig(f) { return (f.mods ? f.mods.map((m) => m.dong.no + ':' + m.u0).join(',') : f.cells.length + ':' + (f.cells[0] && f.cells[0].c.iu) + ':' + f.use + ':' + (f.pil ? 1 : 0) + ':' + (f.units ?? '')) + ':' + band(f.k); }
+  function sig(f) { return (f.mods ? f.mods.map((m) => m.dong.no + ':' + m.u0).join(',') : f.cells.length + ':' + (f.cells[0] && f.cells[0].c.iu) + ':' + f.use + ':' + (f.pil ? 1 : 0) + ':' + (f.units ?? '') + ':' + (f.n2A || 0)) + ':' + band(f.k); }
   function floorsOf(r) {
     const out = [];
     for (const f of r.floors) {
@@ -413,7 +420,7 @@ AP.SPFloor = (() => {
       const m = cellFloor(Bs, r, f);
       f.units = m.units.length;
       f.excl = m.units.reduce((a, u) => a + u.area / 1.08, 0);
-      f.corr = Math.max(0, f.area - f.core - m.units.reduce((a, u) => a + u.area, 0));
+      f.corr = Math.max(0, f.area - (f.n2A || 0) - f.core - m.units.reduce((a, u) => a + u.area, 0));
       units += f.units; excl += f.excl; if (r.unit <= 60) small += f.units;
     }
     if (units) Object.assign(r, { units, excl, small, unitsFrom: 'plan' });

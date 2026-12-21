@@ -21,6 +21,7 @@ AP.SitePlan = (() => {
   /* 용도별 안 — fh0: 1층 층고, fh: 기준층 층고, unit: 세대·호실 전용면적(㎡) */
   const SCHEMES = [
     { id: 'apt', name: '공동주택(아파트)', short: '아파트', use: 'apt', ground: 'apt', fh0: 3.0, fh: 2.9, unit: 84, housing: true, perCore: 4 },
+    { id: 'mix', name: '주상복합 (저층 근린생활 + 공동주택)', short: '주상복합', use: 'apt', mix: true, ground: 'n2', fh0: 4.5, fh: 3.0, unit: 59, housing: true, perCore: 8 },
     { id: 'mh', name: '다세대·연립 (1층 필로티 주차)', short: '다세대·연립', use: 'mh', ground: 'pilotis', fh0: 3.3, fh: 2.9, unit: 49, housing: true, perCore: 4, houseFloors: 4 },
     { id: 'offi', name: '오피스텔 + 1층 근린생활', short: '오피스텔', use: 'off', kind: 'offi', ground: 'n2', fh0: 4.5, fh: 3.1, unit: 26 },
     { id: 'off', name: '업무시설 + 1층 근린생활', short: '업무', use: 'off', ground: 'n2', fh0: 4.5, fh: 3.9 },
@@ -39,6 +40,9 @@ AP.SitePlan = (() => {
     g.maxB = g.maxB ?? 4;
     g.noSun = !!g.noSun;
     g.sel = g.sel || null;
+    // 대안: 역세권 활성화사업 용도지역 상향(서울) — to: 변경 후 용도지역, rent: 임대주택 추가 확보(주거 용적률 완화)
+    g.up = Object.assign({ on: false, to: 'CG', rent: true, cbd: false }, g.up || {});
+    g.zoneH = g.zoneH || {}; // 용도지역별 최고높이(지구단위계획 등, m)
     return g;
   }
 
@@ -123,12 +127,54 @@ AP.SitePlan = (() => {
     return best;
   };
 
+  /* ── 역세권 활성화사업: 용도지역 상향 대안(서울특별시 운영기준) ───── */
+  const RANK = { R1E: 1, R2E: 2, R1G: 3, R2G: 4, R3G: 5, RQ: 6, CN: 7, CG: 8, CC: 9 };
+  function upzone(p) {
+    const g = settings(p), up = g.up;
+    if (!up.on || p.site.region !== 'seoul' || !RANK[up.to]) return null;
+    const R = AP.Law.value(p, 'upzone.seoul');
+    if (!R) return null;
+    const ord = AP.Law.value(p, 'zoning.seoul') || {};
+    const can = (z) => ['R2G', 'R3G', 'RQ', 'CN', 'CG'].includes(z) && RANK[z] < RANK[up.to];
+    const map = (z) => (can(z) ? up.to : z);
+    const s = p.site, parts = (s.zones || []).filter((z) => AP.zoneByCode(z.zone) && num(z.area) > 0);
+    const src = parts.length ? parts : [{ zone: s.zone, area: num(s.siteArea) }];
+    const top = (up.cbd ? R.topCbd[up.to] : null) ?? R.top[up.to] ?? (ord[up.to] || {}).far;
+    const rows = src.map((x) => {
+      const a = num(x.area) || 0, from = x.zone, to = map(from);
+      const base = (ord[from] || {}).far ?? R.base[from] ?? null;
+      const inc = to !== from && base != null ? Math.max(0, top - base) : 0;
+      return { from, to, area: a, base, top: to !== from ? top : base, inc, pub: a * inc / 100 * R.share / 100, rate: to !== from && top ? inc * R.share / 100 / top * 100 : 0 };
+    });
+    if (!rows.some((r) => r.inc > 0)) return null;
+    // 같은 용도지역끼리 합친 대지(검토 엔진용 복사본)
+    const merged = {}; for (const r of rows) merged[r.to] = (merged[r.to] || 0) + r.area;
+    const c = JSON.parse(JSON.stringify(p));
+    c.site.zones = Object.entries(merged).map(([zone, area]) => ({ zone, area: String(round(area)) }));
+    c.site.zone = map(s.zone);
+    return { p: c, map, rows, to: up.to, top, share: R.share, rent: !!up.rent, cbd: !!up.cbd, pub: rows.reduce((a, r) => a + r.pub, 0) };
+  }
+  /* 상업지역 주거복합(서울 조례 제50조·별표16): 지역별 주거용 연면적 상한, 주거 외 용도 비율 */
+  function resCaps(Bs) {
+    const p = Bs.p, d = Bs.d, seoul = p.site.region === 'seoul';
+    const M = seoul ? AP.Law.value(p, 'mixed.seoul') : null;
+    const parts = (d.parts || []).length ? d.parts : [];
+    if (!M || !parts.some((z) => z.group === '상업')) return null;
+    const rent = Bs.up ? Bs.up.rent : false, cbd = Bs.up ? Bs.up.cbd : false;
+    const rf = (z) => { if (z.group !== '상업') return z.far; let v = M.resFar; if (rent) v = z.zone === 'CG' ? (cbd ? M.rent.CGcbd : M.rent.CG) : M.rent[z.zone] ?? v; return Math.min(v, z.far); };
+    const k = Bs.siteEff / Math.max(1, Bs.siteOff);
+    const by = {}; let tot = 0;
+    for (const z of parts) { const a = (num(z.area) || Bs.siteOff) * k, g = a * rf(z) / 100; by[z.zone] = (by[z.zone] || 0) + g; tot += g; }
+    return { by, tot, nonRes: M.nonRes, rent, rows: parts.map((z) => ({ zone: z.zone, name: z.name, group: z.group, far: z.far, resFar: rf(z), area: (num(z.area) || Bs.siteOff) * k })) };
+  }
+
   /* ── 대지 격자(용도와 무관한 값) ─────────────── */
   function base(p) {
     const L = localRing(p);
     if (!L) return null;
     const ring = L.ring, E = edgesOf(ring), rd = roads(p, ring), g = settings(p);
-    const rv = AP.Review.run(p), d = rv.density || {};
+    const UP = upzone(p);
+    const rv = AP.Review.run(UP ? UP.p : p), d = rv.density || {};
     const area0 = Math.abs(F.area(ring));
     // 건축선 후퇴(도로 너비 4m 미만: 중심선에서 2m)
     const back = rd.map((r) => (r.road && +r.w > 0 && +r.w < 4 ? (4 - +r.w) / 2 : 0));
@@ -143,7 +189,8 @@ AP.SitePlan = (() => {
     const lightRing = offsetRing(ring, rd.map((r) => (r.road ? -(+r.w || 0) / 2 : 0))) || ring;
     const sl = rv.height && rv.height.applies && !g.noSun ? rv.height.sunlight : null;
     // 용도지역이 둘 이상이면 칸마다 지역을 정함
-    const ZG = zoneGeo(p, L.origin);
+    let ZG = zoneGeo(p, L.origin);
+    if (ZG && UP) { const at0 = ZG.at, zs = [...new Set(ZG.zones.map(UP.map))]; ZG = zs.length > 1 ? Object.assign({}, ZG, { at: (q) => UP.map(at0(q)), zones: zs }) : null; }
     const zres = (z) => !!(AP.zoneByCode(z) || {}).residential; // 정북 일조: 전용·일반주거지역(건축법 제61조 제1항)
     const hLimit = rv.height && rv.height.limit ? rv.height.limit : null;
     // 격자 방향: 가장 긴 변에 맞춤
@@ -164,12 +211,13 @@ AP.SitePlan = (() => {
       for (const e of E) { let m = Infinity; for (const q of pts) m = Math.min(m, F.segDist(q, e.a, e.b)); de[e.i] = m; }
       let hs = Infinity, ds = Infinity;
       const z = ZG ? ZG.at(pts[4]) : (rv.zone && rv.zone.code);
+      const zh = +g.zoneH[z] > 0 ? +g.zoneH[z] : Infinity;
       const sunHere = sl && (!ZG || zres(z));
       for (const q of pts) {
         if (sunHere) hs = Math.min(hs, PL.sunH(PL.northDist(q[0], q[1], sunRing), sl));
         ds = Math.min(ds, southDist(q[0], q[1], lightRing));
       }
-      cells.push({ iu, iv, c: pts[4], de, hs, ds, y: pts[4][1], z });
+      cells.push({ iu, iv, c: pts[4], de, hs: Math.min(hs, zh), ds, y: pts[4][1], z });
     }
     // 부분별 적용(제84조: 가장 작은 부분 330㎡ 초과) — 용도지역마다 건축면적·연면적 한도
     let zcap = null;
@@ -180,13 +228,15 @@ AP.SitePlan = (() => {
     }
     // 칸 수로 본 용도지역별 면적(그림·표 확인용)
     const zArea = {}; if (ZG) for (const c of cells) zArea[c.z] = (zArea[c.z] || 0) + step * step;
-    return { p, rv, d, ring, E, rd, back, lineRing, backArea, siteOff, siteEff, area0, approx: L.approx, src: L.src, sl, hLimit, th, toW, toL, step, cells, sunRing, lightRing,
-      maxBA: kB != null ? siteEff * kB : null, maxGfa: kF != null ? siteEff * kF : null, kB, kF, ZG, zcap, zArea, origin: L.origin };
+    const Bs = { p, rv, d, ring, E, rd, back, lineRing, backArea, siteOff, siteEff, area0, approx: L.approx, src: L.src, sl, hLimit, th, toW, toL, step, cells, sunRing, lightRing,
+      maxBA: kB != null ? siteEff * kB : null, maxGfa: kF != null ? siteEff * kF : null, kB, kF, ZG, zcap, zArea, origin: L.origin, up: UP };
+    Bs.res = resCaps(Bs);
+    return Bs;
   }
 
   /* 대지 안의 공지 — 용도 구분 */
   function setbackKind(sc, ctx) {
-    if (sc.id === 'apt') return 'apt';
+    if (sc.id === 'apt' || sc.mix) return 'apt';
     if (sc.id === 'mh') return ctx.rowh ? 'rowh' : 'mh';
     if (ctx.big) return 'big';
     return 'other';
@@ -300,14 +350,34 @@ AP.SitePlan = (() => {
 
   /* ── 한 용도의 최대 배치안 ───────────────────── */
   function scheme(Bs, sc, ctx = {}) {
+    // 주상복합: 저층 근린생활 층수를 바꿔 가며 연면적이 가장 큰 안(같으면 주거가 많은 안)
+    if (sc.mix && ctx.pod == null) {
+      const fix = +settings(Bs.p).opt.mix.pod;
+      if (fix >= 1) return scheme(Bs, sc, Object.assign({}, ctx, { pod: Math.round(fix) }));
+      let best = null, worse = 0;
+      for (let pod = 1; pod <= 8; pod++) {
+        const r = scheme(Bs, sc, Object.assign({}, ctx, { pod }));
+        const better = !best || (r.ok && !best.ok) || (r.ok === best.ok && ((r.gfa || 0) > (best.gfa || 0) + 0.5 || (Math.abs((r.gfa || 0) - (best.gfa || 0)) <= 0.5 && (r.houseA || 0) > (best.houseA || 0))));
+        if (better) { best = r; worse = 0; } else if (++worse >= 2) break;
+      }
+      return best;
+    }
     const g = settings(Bs.p), o = g.opt[sc.id], rv = Bs.rv;
     const res = { sc, id: sc.id, name: sc.name, ok: true, issues: [], notes: [], laws: [] };
     // 용도 허용(제84조: 가중평균이면 가장 넓은 부분, 각각 적용이면 모든 부분)
     const zs = (Bs.d.parts || []).length > 1 ? (Bs.d.mode === 'avg' ? [Bs.d.parts.slice().sort((a, b) => b.area - a.area)[0].zone] : Bs.d.parts.map((z) => z.zone)) : [rv.zone && rv.zone.code];
     const uses = [sc.use, sc.ground === 'n2' ? 'n2' : null].filter(Boolean);
     const noZone = new Set();
+    const seoulCom = (z) => Bs.p.site.region === 'seoul' && (AP.zoneByCode(z) || {}).group === '상업';
     for (const u of uses) for (const z of zs) {
-      const st = AP.useStatus(z, u);
+      let st = AP.useStatus(z, u);
+      // 서울 상업지역: 공동주택은 주거 외 용도와 복합한 주거복합건물만(조례 별표8~10·16)
+      if (sc.housing && !sc.mix && AP.isHousing(u) && seoulCom(z)) {
+        st = 'X';
+        res.notes.push(`${AP.zoneByCode(z).name}: 공동주택만으로는 건축 불가 — 주거 외 용도 ${(AP.Law.value(Bs.p, 'mixed.seoul') || {}).nonRes || 10}% 이상 복합(주상복합 안 참고, 서울시 도시계획 조례 별표9 제1호나목·별표16)`);
+        if (Bs.zcap && Bs.zcap[z]) { noZone.add(z); continue; }
+        res.ok = false; res.issues.push(`${AP.zoneByCode(z).name}에서 공동주택 단독 불허(주거복합만 가능)`); continue;
+      }
       if (st === 'X') {
         // 부분별 적용이고 지역 도형이 있으면 그 지역에만 짓지 않음, 아니면 안 됨
         if (Bs.zcap && Bs.zcap[z]) { noZone.add(z); res.notes.push(`${AP.zoneByCode(z).name}에서 ${AP.useByCode(u).name} 불허 — 그 부분에는 건물을 두지 않음(국토계획법 제84조)`); }
@@ -334,7 +404,7 @@ AP.SitePlan = (() => {
     if (ctx.capN) cap = Math.min(cap, ctx.capN);
     const sb = setbacks(Bs, sc, ctx);
     res.setback = sb;
-    const light = sc.id === 'apt' || (sc.id === 'mh' && ctx.rowh);
+    const light = sc.id === 'apt' || sc.mix || (sc.id === 'mh' && ctx.rowh);
     const LR = AP.Law.value(Bs.p, 'housing.light');
     const kL = rv.zone && (rv.zone.code === 'RQ' || rv.zone.code === 'CN') ? LR.ratioRQ : LR.ratio;
     const commercial = rv.zone && rv.zone.group === '상업';
@@ -492,7 +562,14 @@ AP.SitePlan = (() => {
     if (!chosen.length) { res.ok = false; res.issues.push('건축면적 한도 안에서 고를 칸이 없음'); return null; }
     // 오피스텔·다세대: 모든 호실이 외기에 면하도록 판 깊이 제한 — 외벽에서 Dmax보다 깊은 곳은 중정으로 비우고 그만큼 다른 곳에 채움
     const Dmax = sc.kind === 'offi' ? 7.8 : sc.housing ? 9.2 : Infinity;
-    if (Dmax < Infinity) {
+    const pod = sc.mix ? Math.max(1, ctx.pod || 1) : 0;
+    let tower = null;
+    if (sc.mix) {
+      // 주상복합: 저층부(근린생활)는 건축면적 그대로, 그 위 주거는 외벽에서 Dmax 안쪽만(편복도·외기 면한 세대)
+      const dt = depthMap(chosen.map((x) => x.c)), K = (c) => c.iu + ':' + c.iv;
+      tower = chosen.filter((x) => (dt.get(K(x.c)) - 0.5) * step <= Dmax);
+      res.notes.push(`주상복합: 지상 1~${pod}층 근린생활(가로 활성화, 주거 외 용도), ${pod + 1}층부터 공동주택 — 주거부는 외벽에서 ${fmt(Dmax, 1)}m 안쪽만(모든 세대 외기에 면함)`);
+    } else if (Dmax < Infinity) {
       const banned = new Set(), K = (c) => c.iu + ':' + c.iv;
       for (let it = 0; it < 8; it++) {
         const dt = depthMap(chosen.map((x) => x.c));
@@ -505,12 +582,27 @@ AP.SitePlan = (() => {
       res.court = banned.size * cellA;
       if (banned.size) res.notes.push(`판 깊이: 외벽에서 ${fmt(Dmax, 1)}m 넘는 안쪽은 중정(채광·환기)으로 비움 — 모든 ${sc.kind === 'offi' ? '호실' : '세대'}이 외기에 면하도록`);
     }
-    const maxN = chosen[0].n;
-    const sets = []; for (let k = 1; k <= maxN; k++) sets.push(chosen.filter((x) => x.n >= k));
+    let maxN = chosen[0].n;
+    const sets = []; for (let k = 1; k <= maxN; k++) sets.push((tower && k > pod ? tower : chosen).filter((x) => x.n >= k));
+    while (sets.length && !sets[sets.length - 1].length) sets.pop();
+    maxN = sets.length;
     // 층수·코어·용적률을 서로 맞춘다
     let core = null, floors = null, cores = [], N = maxN, NB = 1, gfaTotal = Bs.maxGfa * 1.3, spec = null, walkInfo = null;
     // 용적률 한도로 실제 올라갈 층수를 먼저 어림(승강기 대수·계단 종류가 과하게 잡히지 않게)
     { let acc = 0, k = 0; while (k < maxN) { const a = pil && k === 0 ? 40 : sets[k].length * cellA; if (acc + a > Bs.maxGfa + 1e-6) { k++; break; } acc += a; k++; } N = Math.max(1, Math.min(maxN, k)); }
+    // 부분별 적용이면 지역마다 따로 어림 — 한 지역이 먼저 차도 다른 지역(예: 상업)은 더 올라갈 수 있음
+    if (zc) {
+      let Nz = 1; const Kz = {};
+      for (const [z, v] of Object.entries(zc)) {
+        const cap = sc.mix && Bs.res ? Math.max(v.gfa, 0) : v.gfa;
+        let acc = 0, k = 0;
+        while (k < maxN) { const a = sets[k].filter((x) => x.c.z === z).length * cellA; if (!a) break; if (acc + a > cap + 1e-6) { k++; break; } acc += a; k++; }
+        Nz = Math.max(Nz, k); Kz[z] = k;
+      }
+      N = Math.max(1, Math.min(maxN, Nz));
+      // 먼저 찬 지역의 칸은 그 층 위에서 뺀다 — 코어가 실제로 올라가는 부분에 놓이도록
+      for (let k = 0; k < sets.length; k++) sets[k] = sets[k].filter((x) => Kz[x.c.z] == null || k < Kz[x.c.z]);
+    }
     for (let it = 0; it < 4; it++) {
       // 코어 면적 추정
       const fl0 = sets.slice(0, N).map((s, i) => ({ k: i + 1, area: s.length * cellA, top: tops[i], fh: i ? fh : fh0 }));
@@ -574,15 +666,44 @@ AP.SitePlan = (() => {
     if (!N) { res.ok = false; res.issues.push('용적률 한도 안에서 층을 만들 수 없음'); return null; }
     // 용적률로 층이 줄었으면 줄어든 층수로 코어(계단 종류·승강기)를 다시 산정
     if (N < Nused && !ctx.capN) return { redo: Object.assign({}, ctx, { capN: N }) };
+    // 주상복합: 주거용 연면적 상한(서울시 조례 별표16, 상업지역 부분) — 넘는 만큼 주거층을 아래층부터 근린생활로 바꿈
+    // (지역별 적용이면 그 지역 칸만 바꾸므로 한 층에 주거·근생이 함께 있을 수 있음: f.n2 = 근생 칸)
+    if (sc.mix && Bs.res) {
+      const KC2 = (x) => x.c.iu + ':' + x.c.iv;
+      const caps = zc ? Bs.res.by : { '*': Bs.res.tot };
+      const zk = (x) => (zc ? x.c.z : '*');
+      const inCore = (x) => cores.some((c) => x.c.iu >= c.r[0] && x.c.iu < c.r[2] && x.c.iv >= c.r[1] && x.c.iv < c.r[3]);
+      const resF = floors.filter((f) => f.k > pod);
+      for (const [z, cap] of Object.entries(caps)) {
+        let used = 0; for (const f of resF) for (const x of f.cells) if (zk(x) === z && !(f.n2 && f.n2.has(KC2(x)))) used += cellA;
+        let over = used - cap;
+        for (const f of resF) {
+          if (over <= 1e-6) break;
+          const zs = f.cells.filter((x) => zk(x) === z && !inCore(x) && !(f.n2 && f.n2.has(KC2(x))));
+          if (!zs.length) continue;
+          // 한 덩어리가 되도록 격자 순서(u, v)로
+          zs.sort((a, b) => a.c.iu - b.c.iu || a.c.iv - b.c.iv);
+          const n = Math.min(zs.length, Math.ceil(over / cellA - 1e-9));
+          f.n2 = f.n2 || new Set();
+          for (const x of zs.slice(0, n)) f.n2.add(KC2(x));
+          over -= n * cellA;
+        }
+      }
+      for (const f of resF) if (f.n2) {
+        const free = f.cells.filter((x) => !inCore(x)).length;
+        if (f.n2.size >= free) { f.forceN2 = true; f.n2 = null; } else f.n2A = f.n2.size * cellA;
+      }
+    }
     // 층별 용도·세대
     const corr = (a) => corrA(sc, a);
     let units = 0, excl = 0, small = 0;
     for (const f of floors) {
-      f.use = f.pil ? 'pilotis' : f.k === 1 && sc.ground === 'n2' ? 'n2' : sc.use;
+      f.use = f.pil ? 'pilotis' : (f.k === 1 && sc.ground === 'n2') || f.k <= pod || f.forceN2 ? 'n2' : sc.use;
       f.gfa = f.pil ? coreA : f.area;
       f.core = coreA;
-      f.corr = f.pil || f.use === 'n2' && N === 1 ? 0 : corr(f.area);
-      f.room = Math.max(0, f.area - (f.pil ? f.area : coreA + f.corr));
+      const xA = f.use === sc.use ? f.n2A || 0 : 0; // 주거층 안 근린생활 면적
+      f.corr = f.pil || f.use === 'n2' && N === 1 ? 0 : sc.mix && f.use === 'n2' ? f.area * 0.04 : corr(f.area - xA) + xA * 0.04;
+      f.room = Math.max(0, f.area - xA - (f.pil ? f.area : coreA + f.corr - xA * 0.04));
       if ((sc.housing || sc.kind === 'offi') && f.use === sc.use && unit) {
         f.units = Math.floor(f.room / (unit * 1.08));
         f.excl = f.units * unit;
@@ -591,14 +712,22 @@ AP.SitePlan = (() => {
     }
     const hTop = floors[N - 1].top;
     // 다세대 → 연립(주택 바닥면적 합계 660㎡ 초과), 16층 이상 = 다중이용(이격 강화)
-    const houseA = floors.filter((f) => f.use === sc.use).reduce((a, f) => a + f.area, 0);
+    const houseA = floors.filter((f) => f.use === sc.use).reduce((a, f) => a + f.area - (f.n2A || 0), 0);
     if (sc.id === 'mh' && !ctx.rowh && houseA > 660) return { redo: Object.assign({}, ctx, { rowh: true }) };
-    if (!ctx.big && N >= 16 && sc.id !== 'apt') return { redo: Object.assign({}, ctx, { big: true }) };
+    if (!ctx.big && N >= 16 && sc.id !== 'apt' && !sc.mix) return { redo: Object.assign({}, ctx, { big: true }) };
     if (sc.id === 'apt' && floors.filter((f) => f.use === 'apt').length < 5) { res.ok = false; res.issues.push(`주택 층수 ${floors.filter((f) => f.use === 'apt').length}개 층 — 아파트는 5개 층 이상(4개 층 이하면 연립·다세대)`); }
     if (sc.housing && units < 1) { res.ok = false; res.issues.push('세대를 만들 수 있는 면적이 없음'); }
+    if (sc.mix) {
+      const nonA = floors.reduce((a, f) => a + (f.use !== sc.use ? f.area : f.n2A || 0), 0), tot = floors.reduce((a, f) => a + f.area, 0);
+      const need = Bs.res ? Bs.res.nonRes : 0;
+      res.mixInfo = { pod, res: tot - nonA, non: nonA, share: tot ? nonA / tot * 100 : 0, need, resCap: Bs.res ? Bs.res.tot : null };
+      if (need && res.mixInfo.share < need - 1e-6) { res.ok = false; res.issues.push(`주거 외 용도 ${fmt(res.mixInfo.share, 1)}% < ${need}% — 저층 근린생활 층을 늘려야 함(서울시 도시계획 조례 별표16 제1호)`); }
+      const hf = floors.filter((f) => f.use === sc.use).length;
+      res.mixInfo.houseFloors = hf;
+    }
     // 결과
     const ba = floors[0].area;
-    res.type = sc.id === 'mh' ? (ctx.rowh ? '연립주택' : '다세대주택') : sc.id === 'apt' ? '아파트' : sc.kind === 'offi' ? '오피스텔' : sc.name;
+    res.type = sc.mix ? `${floors.filter((f) => f.use === sc.use).length >= 5 ? '아파트' : '연립·다세대주택'} + 근린생활시설` : sc.id === 'mh' ? (ctx.rowh ? '연립주택' : '다세대주택') : sc.id === 'apt' ? '아파트' : sc.kind === 'offi' ? '오피스텔' : sc.name;
     Object.assign(res, { step, cellA, fh0, fh, unit, floors, N, cores, coreA, spec, ba, gfa, height: hTop, units, excl, small,
       bcr: ba / Bs.siteEff * 100, far: gfa / Bs.siteEff * 100, houseA });
     // 보행거리 검토
@@ -624,7 +753,7 @@ AP.SitePlan = (() => {
   }
   const evN = (r) => (r.dongs ? r.cores.reduce((a, c) => a + (c.ev || 0), 0) : r.spec.evTot); // 승강기 합계(아파트는 계단실마다)
   const useShort = (u, r) => (u === 'pilotis' ? '필로티(주차)' : u === 'n2' ? '근린생활' : r.sc.kind === 'offi' ? '오피스텔' : u === 'apt' ? '아파트' : u === 'mh' ? r.type : u === 'off' ? '업무' : ((AP.useByCode(u) || {}).name || u));
-  const corrA = (sc, a) => (sc.housing ? 0 : sc.kind === 'offi' ? 1.8 * a / (2 * 7 + 1.8) : sc.id === 'off' ? a * 0.06 : a * 0.04);
+  const corrA = (sc, a) => (sc.mix ? a * 1.2 / (9.2 + 1.2) : sc.housing ? 0 : sc.kind === 'offi' ? 1.8 * a / (2 * 7 + 1.8) : sc.id === 'off' ? a * 0.06 : a * 0.04);
 
   /* 가장 높은 층 안에 코어를 놓고(북쪽에 붙임), 필요하면 둘째 계단을 멀리 둔다. 못 놓으면 층을 낮춘다 */
   function topFor(sets, N0, Bs, sc, pil, spec) {
@@ -714,7 +843,8 @@ AP.SitePlan = (() => {
       if (f.use === 'pilotis') continue;
       const key = f.use === sc.use && sc.kind ? sc.kind : f.use;
       by[key] = by[key] || { use: f.use, area: 0, kind: f.use === sc.use ? sc.kind : undefined };
-      by[key].area += f.area;
+      by[key].area += f.area - (f.n2A || 0);
+      if (f.n2A) { by.n2 = by.n2 || { use: 'n2', area: 0 }; by.n2.area += f.n2A; }
     }
     // 필로티 층 코어 면적은 주용도에 넣음
     const pil = r.floors.find((f) => f.pil);
@@ -866,7 +996,19 @@ AP.SitePlan = (() => {
   function sigOf(p) {
     const s = p.site, g = settings(p);
     return JSON.stringify([s.siteArea, s.zone, s.zones, s.flags, s.heightLimit, s.dupaBcr, s.dupaFar, s.dupaHeight, s.region, s.planB, (s.parcels || []).map((x) => [x.pnu, x.on, x.ring && x.ring.length]),
-      p.plan.bcr, p.plan.far, p.law, g.bsmt, g.maxB, g.roads, g.opt, g.parapet, g.noSun, p.pk && p.pk.opt && Object.assign({}, p.pk.opt, { floors: "" })]);
+      p.plan.bcr, p.plan.far, p.law, g.bsmt, g.maxB, g.roads, g.opt, g.parapet, g.noSun, g.up, g.zoneH, (s.parcels || []).map((x) => x.zoneParts), p.housing && p.housing.center, p.pk && p.pk.opt && Object.assign({}, p.pk.opt, { floors: "" })]);
+  }
+  /* 평면에서 호실을 못 나눈 맨 위 자투리층은 뺌(그만큼 연면적 감소) */
+  function dropEmptyTop(Bs, r) {
+    const fl = r.floors, sc = r.sc;
+    if (!(sc.housing || sc.kind === 'offi')) return;
+    let cut = 0;
+    while (fl.length > 1) { const f = fl[fl.length - 1]; if (f.use !== sc.use || f.units) break; fl.pop(); cut++; }
+    if (!cut) return;
+    r.N = fl.length; r.gfa = fl.reduce((a, f) => a + (f.pil ? f.gfa : f.area), 0); r.far = r.gfa / Bs.siteEff * 100;
+    r.height = fl[fl.length - 1].top; r.houseA = fl.filter((f) => f.use === sc.use).reduce((a, f) => a + f.area - (f.n2A || 0), 0);
+    if (r.mixInfo) { const non = fl.reduce((a, f) => a + (f.use !== sc.use ? f.area : f.n2A || 0), 0); Object.assign(r.mixInfo, { res: r.gfa - non, non, share: non / r.gfa * 100, houseFloors: fl.filter((f) => f.use === sc.use).length }); }
+    r.notes.push(`맨 위 ${cut}개 층은 세대·호실을 나눌 수 없는 자투리라 뺌`);
   }
   function compute(p) {
     const k = sigOf(p);
@@ -879,7 +1021,7 @@ AP.SitePlan = (() => {
         const r = scheme(Bs, sc);
         if (r.ok) {
           // 평면(호실 나누기)에서 나온 세대·호실 수로 다시 법정 주차
-          if (r.dongs == null && AP.SPFloor) { AP.SPFloor.adopt(Bs, r); r.plan = planOf(Bs, r); r.parkReq = parkReq(Bs.p, r.plan); if (r.sc.housing && !r.units) { r.ok = false; r.issues.push('평면에서 세대를 나눌 수 없음'); } }
+          if (r.dongs == null && AP.SPFloor) { AP.SPFloor.adopt(Bs, r); dropEmptyTop(Bs, r); r.plan = planOf(Bs, r); r.parkReq = parkReq(Bs.p, r.plan); if (r.sc.housing && !r.units) { r.ok = false; r.issues.push('평면에서 세대를 나눌 수 없음'); } }
           r.pk = parking(Bs, r);
           // 층별 평면 검토(피난 보행거리·방화구획·계단) 결과를 판정에 넣음
           if (AP.SPFloor) {
@@ -1071,8 +1213,23 @@ AP.SitePlan = (() => {
       ['주차대수', `법정 ${pk.req ?? r.parkReq.total} 대 / 계획 ${r.parkPlan ?? '-'} 대`, pk.floorsB ? `지하 ${pk.floorsB}층 × 층당 ${pk.perB}대${pk.ground ? ` + 지상 ${pk.ground}대` : ''}` : pk.ground ? `지상 ${pk.ground}대` : ''],
       ['조경면적', `법정 ${fmt(r.landscape.req, 2)} ㎡ 이상`, `건물 밖 땅 ${fmt(r.landscape.open, 2)} ㎡`],
       ...(r.openSpace ? [['공개공지', `${fmt(r.openSpace, 2)} ㎡ 이상`, '건축법 제43조']] : []),
+      ...mixRows(p, Bs, r).map((x) => [x[0], x[1], x[2]]),
     ];
     return rows;
+  }
+  /* 주상복합·용도지역 상향 개요 행: [구분, 계획, 비고] */
+  function mixRows(p, Bs, r) {
+    const out = [], U = Bs.up, mi = r.mixInfo, zn = (z) => (AP.zoneByCode(z) || {}).name || z;
+    if (U) {
+      out.push(['용도지역 상향', U.rows.filter((x) => x.to !== x.from).map((x) => `${zn(x.from)} → ${zn(x.to)}`).join(', ') || '-', '역세권 활성화사업 운영기준 3-2-1(기준: 변경 전, 상한: 변경 후 조례 용적률)']);
+      const tA = U.rows.reduce((a, x) => a + x.area * (x.top || 0) / 100, 0);
+      out.push(['공공기여', `${fmt(U.pub, 2)} ㎡ (증가 용적률의 ${U.share}%)`, `연면적 대비 ${fmt(U.pub / Math.max(1, tA) * 100, 1)}% — 부지 제공 시 공공기여율로 환산(운영기준 4-1-1)`]);
+    }
+    if (mi) {
+      out.push(['주거 연면적', `${fmt(mi.res, 2)} ㎡`, mi.resCap != null ? `주거 상한 ${fmt(mi.resCap, 2)} ㎡(서울시 도시계획 조례 별표16)` : '']);
+      out.push(['주거 외 연면적', `${fmt(mi.non, 2)} ㎡ (${fmt(mi.share, 1)} %)`, mi.need ? `${mi.need}% 이상 필요(별표16 제1호)` : '']);
+    }
+    return out;
   }
   function csv(p, R, r) {
     const rows = overview(p, R, r);
@@ -1195,11 +1352,47 @@ AP.SitePlan = (() => {
     add('pp', '계획 주차(대)', { f: `${PK}B${planRow + 1}`, v: r.parkPlan || 0, s: 'i' }, { f: `B${at.pl}`, v: req, s: 'i' }, { f: `IF(B${ov.length + 1}>=C${ov.length + 1},"충족","부족")`, v: (r.parkPlan || 0) >= req ? '충족' : '부족' });
     add('ls', '조경면적(㎡)', N2(r.landscape.req), null, '', `건물 밖 땅 ${fmt(r.landscape.open, 2)}㎡`);
     if (r.openSpace) add('os', '공개공지(㎡)', N2(r.openSpace), null, '', '건축법 제43조');
+    mixRows(p, Bs, r).forEach((x, i) => add('mx' + i, x[0], x[1], null, '', x[2]));
+    // 용도용적 — 상향 대안 공공기여, 주거 상한(별표16)
+    const zn = (z) => (AP.zoneByCode(z) || {}).name || z;
+    const uf = [];
+    if (Bs.up) {
+      const U = Bs.up;
+      uf.push([{ v: '역세권 활성화사업 — 용도지역 상향', s: 'b' }]);
+      uf.push(H('부분', '변경 후', '면적(㎡)', '기준 용적률(%)', '상한 용적률(%)', '증가(%)', '공공기여(㎡)', '공공기여율(%)'));
+      const u0 = uf.length;
+      for (const x of U.rows) {
+        const rr = uf.length + 1;
+        uf.push([zn(x.from), zn(x.to), N2(x.area), x.base != null ? N2(x.base) : '', x.top != null ? N2(x.top) : '', { f: `E${rr}-D${rr}`, v: round(x.inc || 0), s: 'n' }, { f: `C${rr}*F${rr}/100*${U.share / 100}`, v: round(x.pub || 0), s: 'n' }, { f: `IF(E${rr}>0,G${rr}/(C${rr}*E${rr}/100)*100,0)`, v: round(x.rate || 0), s: 'p' }]);
+      }
+      const u1 = uf.length;
+      uf.push([{ v: '합계', s: 'b' }, '', { f: `SUM(C${u0 + 1}:C${u1})`, v: round(U.rows.reduce((a, x) => a + x.area, 0)), s: 'bn' }, '', '', '', { f: `SUM(G${u0 + 1}:G${u1})`, v: round(U.pub), s: 'bn' }, '']);
+      uf.push([{ v: `공공기여 = 증가 용적률 × ${U.share}% (운영기준 4-1-1). 공공임대주택 30% 이상 권장, 지상 1층 비주거, 도시형 생활주택 불가.`, s: 'm' }]);
+      uf.push([]);
+    }
+    if (Bs.res) {
+      const RC = Bs.res;
+      uf.push([{ v: '주거 용적률 상한 — 서울시 도시계획 조례 별표16(상업지역 주거복합)', s: 'b' }]);
+      uf.push(H('용도지역', '산정 면적(㎡)', '용적률(%)', '주거 용적률(%)', '주거 상한(㎡)'));
+      const c0 = uf.length;
+      for (const x of RC.rows) { const rr = uf.length + 1; uf.push([x.name, N2(x.area), N2(x.far), N2(x.resFar), { f: `B${rr}*D${rr}/100`, v: round(x.area * x.resFar / 100), s: 'n' }]); }
+      uf.push([{ v: '합계', s: 'b' }, '', '', '', { f: `SUM(E${c0 + 1}:E${uf.length})`, v: round(RC.tot), s: 'bn' }]);
+      uf.push([{ v: `주거 외 용도(부대시설 포함, 준주택 제외) ${RC.nonRes}% 이상. 공공임대주택 추가 확보 시 주거 용적률 완화.`, s: 'm' }]);
+      if (r.mixInfo) {
+        const mi = r.mixInfo;
+        uf.push([]);
+        uf.push(H('이 안', '연면적(㎡)', '비율(%)'));
+        const m0 = uf.length + 1;
+        uf.push(['주거', N2(mi.res), { f: `B${m0}/(B${m0}+B${m0 + 1})*100`, v: round(100 - mi.share), s: 'p' }]);
+        uf.push(['주거 외', N2(mi.non), { f: `B${m0 + 1}/(B${m0}+B${m0 + 1})*100`, v: round(mi.share), s: 'p' }]);
+      }
+    }
     const sheets = [
       { name: '건축개요', cols: [22, 34, 16, 10, 40], rows: ov },
       { name: '층별면적', cols: [8, 18, 14, 14, 11, 11, 13, 9, 10], rows: fl, freeze: 1 },
       { name: '용도별면적', cols: [22, 14, 14, 12], rows: ua },
       ...(r.units ? [{ name: '세대타입', cols: [14, 13, 13, 14], rows: ty }] : []),
+      ...(uf.length ? [{ name: '용도용적', cols: [22, 16, 12, 14, 14, 12, 14, 14], rows: uf }] : []),
       { name: '주차', cols: [24, 46, 12, 10, 30], rows: pr },
       { name: '법규검토', cols: [70, 14, 10, 8, 16, 14, 8, 10, 8, 8], rows: lw },
     ];
@@ -1207,6 +1400,37 @@ AP.SitePlan = (() => {
   }
 
   /* ── 화면 ─────────────────────────────────────── */
+  /* 대안 · 용도용적 — 현행 용도지역 / 역세권 활성화사업 용도지역 상향, 주거·비주거 비율(서울 조례 별표16) */
+  function farCard(p, Bs, r) {
+    const g = settings(p), seoul = p.site.region === 'seoul', up = g.up, U = Bs.up, RC = Bs.res;
+    const R0 = AP.Law.value(p, 'upzone.seoul');
+    if (!seoul && !RC) return '';
+    const zn = (z) => (AP.zoneByCode(z) || {}).name || z;
+    const sel = ['RQ', 'CN', 'CG', 'CC'].map((z) => `<option value="${z}" ${up.to === z ? 'selected' : ''}>${esc(zn(z))}</option>`).join('');
+    const ctl = seoul && R0 ? `<div class="row gap wrap">
+        <label class="chk"><input type="checkbox" data-sp-up="on" ${up.on ? 'checked' : ''}> 역세권 활성화사업 대안 — 용도지역 상향</label>
+        <label class="fld inl"><span>변경 후</span><select data-sp-up="to">${sel}</select></label>
+        <label class="chk"><input type="checkbox" data-sp-up="rent" ${up.rent ? 'checked' : ''}> 공공임대주택 추가 확보(주거 용적률 완화)</label>
+        <label class="chk"><input type="checkbox" data-sp-up="cbd" ${up.cbd ? 'checked' : ''}> 서울도심</label></div>` : '';
+    let tbl = '';
+    if (U) {
+      tbl = `<div class="tbl-scroll"><table class="tbl sp-zone"><thead><tr><th>부분</th><th>면적㎡</th><th>기준(허용)</th><th>상한</th><th>증가</th><th>공공기여(증가분의 ${U.share}%)</th><th>공공기여율(부지 환산)</th></tr></thead><tbody>
+        ${U.rows.map((x) => `<tr><td>${esc(zn(x.from))}${x.to !== x.from ? ` → <b>${esc(zn(x.to))}</b>` : ' (유지)'}</td><td class="num">${fmt(x.area, 1)}</td><td class="num">${x.base != null ? fmt(x.base) + '%' : '-'}</td><td class="num">${x.top != null ? fmt(x.top) + '%' : '-'}</td>
+          <td class="num">${x.inc ? fmt(x.inc) + '%' : '-'}</td><td class="num">${x.pub ? fmt(x.pub, 1) + '㎡' : '-'}</td><td class="num">${x.rate ? fmt(x.rate, 1) + '%' : '-'}</td></tr>`).join('')}
+        <tr class="sum"><td>합계</td><td class="num">${fmt(U.rows.reduce((a, x) => a + x.area, 0), 1)}</td><td></td><td></td><td></td><td class="num">${fmt(U.pub, 1)}㎡</td><td class="num">${fmt(U.pub / Math.max(1, U.rows.reduce((a, x) => a + x.area * (x.top || 0) / 100, 0)) * 100, 1)}%</td></tr></tbody></table></div>
+        <p class="small muted">공공기여 연면적은 대지 안 건축물(공공임대주택 30% 이상 권장, 공유오피스·복지시설 등)로 넣을 때의 양 — 상한용적률 안에 포함됩니다. 부지로 내면 공공기여율만큼 대지를 제공(운영기준 4-1-1). 지상 1층 비주거, 도시형 생활주택 불가(3-3-2·3-3-3).</p>`;
+    }
+    let mix = '';
+    if (RC) {
+      const mi = r && r.mixInfo;
+      mix = `<div class="tbl-scroll"><table class="tbl sp-zone"><thead><tr><th>용도지역</th><th>용적률 상한</th><th>주거용 용적률 상한</th><th>근거</th></tr></thead><tbody>
+        ${RC.rows.map((x) => `<tr><td>${esc(x.name)}</td><td class="num">${fmt(x.far)}%</td><td class="num">${fmt(x.resFar)}%</td><td class="small">${x.group === '상업' ? `조례 별표16 제2호${RC.rent ? '나목(임대주택 추가 확보)' : '가목'} · 주거 외 ${RC.nonRes}% 이상` : '—'}</td></tr>`).join('')}
+        <tr class="sum"><td>주거용 연면적 상한</td><td></td><td class="num">${fmt(RC.tot, 1)}㎡</td><td class="small">${mi ? `이 안: 주거 ${fmt(mi.res, 1)}㎡ · 주거 외 ${fmt(mi.non, 1)}㎡(${fmt(mi.share, 1)}%)` : ''}</td></tr></tbody></table></div>
+        <p class="small muted">서울 상업지역은 공동주택만으로 지을 수 없고(조례 별표8~10), 주거 외 용도를 연면적의 ${RC.nonRes}% 이상 넣은 주거복합건물만 허용 — 주상복합 안은 주거 상한을 넘는 만큼 아래층부터 근린생활로 바꿉니다.</p>`;
+    }
+    if (!ctl && !mix) return '';
+    return `<section class="card"><h3>대안 · 용도용적 <span class="small muted">— 용도지역 상향(역세권 활성화사업)과 주거·비주거 배분</span></h3>${ctl}${tbl}${mix}</section>`;
+  }
   function html(p) {
     const g = settings(p), R = compute(p);
     if (R.err) return `<section class="card"><p class="warn-line">${esc(R.err)}</p><button data-sp-go="site">01 대지 정보로</button></section>`;
@@ -1224,9 +1448,10 @@ AP.SitePlan = (() => {
       ${d.parts.map((z) => `<tr><td>${esc(z.name)}</td><td class="num">${fmt(z.area, 2)}㎡</td><td class="num">${fmt(z.bcr)}%</td><td class="num">${fmt(z.far)}%</td></tr>`).join('')}
       <tr class="sum"><td>가중평균</td><td class="num">${fmt(d.parts.reduce((a, z) => a + z.area, 0), 2)}㎡</td><td class="num">${fmt(Bs.kB * 100, 2)}%</td><td class="num">${fmt(Bs.kF * 100, 2)}%</td></tr></tbody></table>
       <p class="small muted">${d.mode === 'avg' ? '가장 작은 부분이 330㎡ 이하 — 각 부분 상한의 면적 가중평균(국토계획법 제84조 제1항). 그 밖의 건축 제한(용도 등)은 가장 넓은 부분 기준.' : '가장 작은 부분이 330㎡ 초과 — 부분별 상한을 각각 적용해야 하며, 여기서는 그 합계(= 면적 가중평균과 같은 값)를 대지 전체 한도로 씁니다. 부분별 한도 안에 배치되는지 도면에서 확인하세요.'}</p>` : '';
-    const zrows = Bs.ZG ? `<table class="tbl sp-zone"><thead><tr><th>용도지역(배치 칸 기준)</th><th>면적㎡</th>${Bs.zcap ? '<th>건축면적 한도 / 이 안</th><th>연면적 한도 / 이 안</th>' : '<th>이 안 건축면적</th><th>이 안 연면적</th>'}</tr></thead><tbody>
+    const zrows = Bs.ZG ? `<table class="tbl sp-zone"><thead><tr><th>용도지역(배치 칸 기준)</th><th>면적㎡</th>${Bs.zcap ? '<th>건축면적 한도 / 이 안</th><th>연면적 한도 / 이 안</th>' : '<th>이 안 건축면적</th><th>이 안 연면적</th>'}<th>최고높이</th></tr></thead><tbody>
       ${Object.entries(Bs.zArea).map(([z, a]) => { const c = Bs.zcap && Bs.zcap[z], u = (r && r.zoneUse && r.zoneUse[z]) || null;
-        return `<tr><td>${esc((AP.zoneByCode(z) || {}).name || z)}</td><td class="num">${fmt(a, 1)}</td><td class="num">${c ? `${fmt(c.ba, 1)} / ` : ''}${u ? fmt(u.ba, 1) : '-'}</td><td class="num">${c ? `${fmt(c.gfa, 1)} / ` : ''}${u ? fmt(u.gfa, 1) : '-'}</td></tr>`; }).join('')}</tbody></table>
+        return `<tr><td>${esc((AP.zoneByCode(z) || {}).name || z)}</td><td class="num">${fmt(a, 1)}</td><td class="num">${c ? `${fmt(c.ba, 1)} / ` : ''}${u ? fmt(u.ba, 1) : '-'}</td><td class="num">${c ? `${fmt(c.gfa, 1)} / ` : ''}${u ? fmt(u.gfa, 1) : '-'}</td>
+          <td><input type="number" step="1" min="0" class="w5" data-sp-zh="${esc(z)}" value="${esc(g.zoneH[z] ?? '')}" placeholder="없음" title="지구단위계획 등으로 정한 이 지역의 최고높이"> m</td></tr>`; }).join('')}</tbody></table>
       <p class="small muted">${Bs.zcap ? '부분별 적용 — 각 용도지역 안의 건축면적·연면적이 그 지역 한도를 넘지 않게 배치했습니다.' : '가중평균 적용 — 대지 전체 한도로 배치하고, 정북 일조·채광은 칸이 속한 지역 기준으로 걸었습니다.'}${Bs.ZG.manual ? ' 도형 없이 면적만 입력한 필지가 있어 지역 구분이 개략입니다.' : ''}</p>` : '';
     const rowsT = R.list.map((x) => {
       const on = r && x.id === r.id, best = R.best && x.id === R.best.id;
@@ -1253,6 +1478,7 @@ AP.SitePlan = (() => {
         <tbody>${rowsT}</tbody></table></div>
         <p class="small muted">한도: 건축면적 ${fmt(Bs.maxBA, 2)}㎡(${fmt(Bs.kB * 100, 2)}%), 용적률 연면적 ${fmt(Bs.maxGfa, 2)}㎡(${fmt(Bs.kF * 100, 2)}%) · 산정 대지면적 ${fmt(Bs.siteEff, 2)}㎡ · 격자 ${Bs.step}m</p>
       </section>
+      ${farCard(p, Bs, rr)}
       ${r ? `
       <div class="sp-grid">
         <section class="card">
@@ -1321,7 +1547,7 @@ AP.SitePlan = (() => {
           <div class="tbl-scroll"><table class="tbl"><thead><tr><th>안</th><th>검토</th><th>1층 층고</th><th>기준층 층고</th><th>전용면적(타입)</th></tr></thead><tbody>
             ${SCHEMES.map((sc) => { const o = g.opt[sc.id]; return `<tr><td>${esc(sc.name)}</td><td><input type="checkbox" data-sp-o="${sc.id}.on" ${o.on ? 'checked' : ''}></td>
               <td><input type="number" step="0.1" class="w5" data-sp-o="${sc.id}.fh0" value="${esc(o.fh0)}"></td><td><input type="number" step="0.1" class="w5" data-sp-o="${sc.id}.fh" value="${esc(o.fh)}"></td>
-              <td>${sc.id === 'apt' ? `<input type="text" class="w8" data-sp-o="apt.mix" value="${esc(o.mix)}" title="전용면적(㎡)을 쉼표로 — 예: 59, 84"> ㎡` : sc.unit ? `<input type="number" step="1" class="w5" data-sp-o="${sc.id}.unit" value="${esc(o.unit)}"> ㎡` : '-'}</td></tr>`; }).join('')}
+              <td>${sc.id === 'apt' ? `<input type="text" class="w8" data-sp-o="apt.mix" value="${esc(o.mix)}" title="전용면적(㎡)을 쉼표로 — 예: 59, 84"> ㎡` : sc.mix ? `<input type="number" step="1" class="w5" data-sp-o="mix.unit" value="${esc(o.unit)}"> ㎡ · 저층 근생 <input type="number" step="1" min="0" max="8" class="w4" data-sp-o="mix.pod" value="${esc(o.pod ?? '')}" placeholder="자동" title="비우면 1~8개 층 중 연면적이 가장 큰 층수"> 층` : sc.unit ? `<input type="number" step="1" class="w5" data-sp-o="${sc.id}.unit" value="${esc(o.unit)}"> ㎡` : '-'}</td></tr>`; }).join('')}
           </tbody></table></div>
           <p class="small muted">층고를 낮추면 일조 사선 안에 층이 더 들어갑니다. 공동주택 층고 2.9m(바닥 두께 포함), 근생 1층 4.5m가 통상값입니다.</p>
         </section>
@@ -1476,6 +1702,8 @@ AP.SitePlan = (() => {
     else if (t.dataset.spRoadw != null) { g.roads.list[+t.dataset.spRoadw].w = t.value; g.roads.guessed = false; }
     else if (t.dataset.spF) g[t.dataset.spF] = t.type === 'checkbox' ? t.checked : t.value;
     else if (t.dataset.spO) { const [id, k] = t.dataset.spO.split('.'); g.opt[id][k] = t.type === 'checkbox' ? t.checked : t.value; }
+    else if (t.dataset.spUp) g.up = Object.assign({}, g.up, { [t.dataset.spUp]: t.type === 'checkbox' ? t.checked : t.value });
+    else if (t.dataset.spZh) { g.zoneH = Object.assign({}, g.zoneH); if (+t.value > 0) g.zoneH[t.dataset.spZh] = +t.value; else delete g.zoneH[t.dataset.spZh]; }
     else return;
     S.ctx.save(p); later();
   }
