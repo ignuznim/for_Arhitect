@@ -140,7 +140,16 @@
   AP.foldOpen = (key, def) => state.tab === 'report' || !!state.ckPrint || (FOLDS[key] ?? !!def);
   const fold = AP.fold;
 
+  /* 그리는 도중(입력칸이 지워지며 생기는 blur→change 등)에 다시 그리기가 겹치면 끝난 뒤 한 번 더 그림 */
+  let rendering = false, renderAgain = false;
   function render() {
+    if (rendering) { renderAgain = true; return; }
+    rendering = true;
+    try { renderNow(); } finally { rendering = false; }
+    if (renderAgain) { renderAgain = false; render(); }
+  }
+  function renderNow() {
+    if (state.tab === 'home' && hasSite(current())) state.tab = 'review';
     if (ALIAS[state.tab]) { if (state.tab === 'checklist') state.schedView = 'checklist'; state.tab = ALIAS[state.tab]; }
     const p = current();
     const sel = $('#projectSelect');
@@ -151,8 +160,9 @@
     $('#pageTitle').textContent = state.tab === 'report' ? '법규 검토 보고서' : nav.name || '';
     $('#ctx').innerHTML = contextBar(p);
     const view = $('#view');
-    const fn = { site: viewSite, review: viewReview, report: viewReport, schedule: viewSchedule, records: viewRecords, drawings: viewDrawings, studio: viewMod, parking: viewMod, program: viewMod, law: viewLaw, settings: viewSettings }[state.tab] || viewSite;
-    view.innerHTML = fn(p) + (state.tab === 'studio' || state.tab === 'report' ? '' : stepNav());
+    const fn = { home: viewHome, site: viewSite, review: viewReview, report: viewReport, schedule: viewSchedule, records: viewRecords, drawings: viewDrawings, studio: viewMod, parking: viewMod, program: viewMod, law: viewLaw, settings: viewSettings }[state.tab] || viewSite;
+    view.innerHTML = fn(p) + (['studio', 'report', 'home'].includes(state.tab) ? '' : stepNav());
+    document.body.classList.toggle('home-mode', state.tab === 'home');
     if (state.focusAddr) {
       state.focusAddr = false;
       const ai = view.querySelector('[data-bind="site.address"]');
@@ -162,6 +172,30 @@
     if (MODS[state.tab] && AP[MODS[state.tab]]) AP[MODS[state.tab]].mount($('#modroot'), p, modCtx);
     document.body.classList.toggle('report-mode', state.tab === 'report');
     document.body.classList.toggle('tab-wide', state.tab === 'studio');
+  }
+
+  /* 첫 화면: 주소 검색창 하나. 대지를 고르면 바로 02 법규 · 규모 검토로 */
+  const hasSite = (p) => !!((p.site.parcels || []).length || p.site.zone);   // 주소를 조회해 대지가 정해졌는가
+  function viewHome(p) {
+    const others = AP.Store.projects().filter((x) => x.id !== p.id && hasSite(x));
+    const busy = /중…$/.test(state.msg || '');
+    return `<div class="home">
+      <div class="home-brand">ARCH·REVIEW</div>
+      <h1>어디에 지을까요?</h1>
+      <p class="home-sub">대지 주소를 넣으면 용도지역·건폐율·용적률·높이·주차·필요한 인허가를 바로 검토합니다.</p>
+      <div class="home-search">
+        <input data-bind="site.address" value="${esc(p.site.address || '')}" placeholder="도로명 또는 지번 주소 — 예: 마포구 월드컵북로 396" autocomplete="off" autofocus>
+        <button class="primary" data-act="lookup" ${busy ? 'disabled' : ''}>${busy ? '조회 중…' : '검토 시작'}</button>
+      </div>
+      ${state.addrResults.length ? `<ul class="addr-drop home-drop" role="listbox">${state.addrResults.map((a, i) => `<li class="${i === state.addrSel ? 'on' : ''}" data-act-li="pick-addr" data-i="${i}" role="option">
+        <div><i class="tag">도로명</i>${a.road ? esc(a.road) : '<span class="muted">-</span>'}${a.bldg ? ` <span class="muted">(${esc(a.bldg)})</span>` : ''}</div>
+        <div><i class="tag">지번</i>${a.parcel ? esc(a.parcel) : '<span class="muted">-</span>'}</div></li>`).join('')}</ul>` : ''}
+      <p class="home-msg">${esc(state.msg || '')}</p>
+      <div class="home-links">
+        <button class="link" data-tab-go="site">주소 없이 직접 입력</button>
+        ${others.length ? `<span>·</span><select data-act-sel="open-project"><option value="">이전 프로젝트 열기 (${others.length})</option>${others.map((x) => `<option value="${x.id}">${esc(x.name)} — ${esc(x.site.address || '')}</option>`).join('')}</select>` : ''}
+      </div>
+    </div>`;
   }
 
   /* 프로젝트 핵심 정보 (모든 화면 상단) */
@@ -953,6 +987,7 @@
   function onChange(e) {
     const t = e.target;
     const p = current();
+    if (t.dataset && t.dataset.actSel === 'open-project' && t.value) { state.projectId = t.value; state.tab = 'review'; state.addrResults = []; state.msg = ''; return render(); }
     if (t.id === 'projectSelect') { state.ckOpen = null; state.projectId = t.value; state.addrResults = []; state.msg = ''; return render(); }
     if (t.dataset.bind) {
       let v = t.type === 'checkbox' ? t.checked : t.value;
@@ -1037,9 +1072,8 @@
     if (b.dataset.tab) { state.tab = b.dataset.tab; return render(); }
     if (b.dataset.tabGo) { state.tab = b.dataset.tabGo; render(); return window.scrollTo(0, 0); }
     if (b.id === 'btnNewProject') {
-      const name = prompt('프로젝트 이름', '새 프로젝트');
-      if (name == null) return;
-      const np = AP.newProject(name); AP.Store.saveProject(np); state.projectId = np.id; state.tab = 'project';
+      const np = AP.newProject('새 프로젝트'); AP.Store.saveProject(np); state.projectId = np.id; state.tab = 'home';
+      state.addrResults = []; state.msg = ''; state.focusAddr = true;
       return render();
     }
     const p = current();
@@ -1205,6 +1239,7 @@
       const changed = (was[0] && p.site.region !== was[0]) || (was[1] && p.site.sigungu && p.site.sigungu !== was[1]);
       if (changed && (p.site.zone || (p.site.parcels || []).length || (p.site.flags || []).length)) { resetSite(p); state.msg = '주소의 지자체가 바뀌어 이전 대지의 필지·용도지역·지역지구를 지웠습니다. 자동 조회 불가(서버/인증키 없음) — 용도지역 등은 직접 입력하세요.'; }
       else state.msg = '자동 조회 불가(서버/인증키 없음) — 지자체를 주소로 판별했습니다. 용도지역·지역지구가 이전 주소 값이면 직접 고치세요.';
+      if (state.tab === 'home') state.tab = 'site';
       save(p); return render();
     }
     save(p);
@@ -1260,7 +1295,9 @@
       }
       p.site.lookupAt = AP.today();
       AP.SiteGeo.sync(p);
+      if (/^새 프로젝트/.test(p.name || '') && p.site.address) p.name = p.site.address;
       save(p);
+      if (state.tab === 'home') { state.tab = 'review'; window.scrollTo(0, 0); }
       const n = AP.SiteGeo.active(p).length;
       state.msg = `${moved ? '새 대지로 바꿨습니다(이전 주소의 필지·용도지역·지역지구는 지움) · ' : ''}${first ? '조회 완료' : `필지 추가 — 모두 ${n}필지`} · ${parsed.zone ? AP.zoneByCode(parsed.zone).name : '용도지역 자동 판별 실패(직접 선택)'}${d.ring ? '' : ' · 필지 경계 없음'}${d.landUse.filter((u) => AP.ZONES.some((z) => u.name.replace(/\s/g, '').includes(z.name))).length > 1 ? ' · 한 필지에 용도지역이 둘 이상입니다(면적 비율 확인).' : ''}`;
     } catch (err) { state.msg = '토지이용계획 조회 실패: ' + err.message; }
@@ -1334,6 +1371,7 @@
       $('#view').innerHTML = '<section class="card"><p>GitHub에서 프로젝트를 불러오는 중…</p></section>';
       try { await AP.GH.pull(); } catch (err) { toast('GitHub 불러오기 실패 — 이 브라우저의 사본으로 엽니다. (' + err.message + ')'); }
     }
+    if (!hasSite(current())) { state.tab = 'home'; state.focusAddr = true; }
     render();
     await refreshCaps();
     render();

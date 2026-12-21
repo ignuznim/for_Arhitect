@@ -380,7 +380,7 @@ AP.SiteGeo = (() => {
   }
   const PICK = { on: false, a: null };
 
-  /* ── 화면(01 대지 탭 안의 카드) ─────────────── */
+  /* ── 화면(01 01 대지 정보 안의 카드) ─────────────── */
   function preview(p, B) {
     const rings = [...B.parcelsM, ...(B.planM ? [B.planM] : [])];
     if (!rings.length) return '';

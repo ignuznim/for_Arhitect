@@ -121,7 +121,7 @@ AP.SAAnalyses = (() => {
 
   const none = (missing, notes = []) => ({ status: 'none', basis: 'data', base: 'ghost', layers: [], legend: [], facts: [], notes, src: [], missing });
   const siteLayer = (ctx) => (ctx.site ? [{ id: 'site', ko: '대지 경계', feats: [{ t: 'area', ring: ctx.site.ring, role: 'site' }] }] : []);
-  const needSite = (ctx) => (!ctx.site ? ['대지 경계(대지 탭에서 지적 경계 불러오기)'] : []);
+  const needSite = (ctx) => (!ctx.site ? ['대지 경계(01 대지 정보에서 지적 경계 불러오기)'] : []);
 
   /* ── 1. 대지 위치 ── */
   function location(ctx, o) {

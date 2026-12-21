@@ -1,7 +1,7 @@
 /* 대지 분석 스튜디오 — 자료 수집·정리 (모든 다이어그램이 공유하는 하나의 바탕 자료)
  *  좌표: 대지 경계 무게중심을 원점(0,0)으로 한 로컬 미터(EPSG:5186 기준, x=동·y=북). 모든 분석·화면이 이 좌표 하나만 쓴다.
  *  출처(자료마다 기록):
- *   - 대지 경계: 지적(연속지적도) 또는 계획 경계(대지 탭)
+ *   - 대지 경계: 지적(연속지적도) 또는 계획 경계(01 대지 정보)
  *   - 도로·철도·보행로·수계·녹지·랜드마크·생활 시설·대중교통: OpenStreetMap(Overpass)
  *   - 건물 윤곽·층수·용도: 브이월드 건물(LT_C_SPBD, 인증키 필요) → 없으면 OpenStreetMap 건물
  *   - 표고: 3D 모형 공개 표고(AWS Terrain Tiles, 한국은 SRTM 약 30m) → 없으면 직접 받음
@@ -176,7 +176,7 @@ out tags geom;`;
   /* 전체 수집. onStep(id, state, info)로 진행 상황을 알린다. only: 다시 받을 출처 목록 */
   async function collect(p, onStep = () => {}, only = null) {
     const ll = siteLL(p);
-    if (!ll) throw new Error('대지 위치(경위도)가 없습니다. 대지 탭에서 주소를 먼저 찾으세요.');
+    if (!ll) throw new Error('대지 위치(경위도)가 없습니다. 01 대지 정보에서 주소를 먼저 찾으세요.');
     let raw = await loadRaw(p);
     if (!raw || !raw.ll || G.dist([raw.ll[0] * 88000, raw.ll[1] * 111000], [ll[0] * 88000, ll[1] * 111000]) > 30) raw = { ll };
     const want = (id) => !only || only.includes(id);

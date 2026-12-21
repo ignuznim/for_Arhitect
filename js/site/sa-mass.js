@@ -34,7 +34,7 @@ AP.SAMass = (() => {
       for (let i = 0; auto && d.maxBuildingArea && res.ba > d.maxBuildingArea && i < 6; i++) { fp = AP.Plan.scaleTo(fp, AP.Plan.area(fp) * Math.min(0.995, d.maxBuildingArea / res.ba)); res = run(); }
       const siteArea = AP.num(p.site.siteArea) || ctx.site.area;
       const warn = [];
-      if (auto && !d.maxGfaAbove) warn.push('용도지역·대지면적을 몰라 용적률 한도 없이 쌓았습니다(01 대지 탭을 채우세요).');
+      if (auto && !d.maxGfaAbove) warn.push('용도지역·대지면적을 몰라 용적률 한도 없이 쌓았습니다(01 01 대지 정보을 채우세요).');
       if (fp.some((q) => !AP.Plan.inside(q, parcel))) warn.push('매스 바닥이 대지 경계를 벗어납니다.');
       return Object.assign(res, { fp, fh, sl, d, hLimit: h.limit, auto, siteArea, bcr: siteArea ? res.ba / siteArea * 100 : null, far: siteArea ? res.gfa / siteArea * 100 : null, warn,
         basis: [auto ? `법정 최대(이격 ${pl.setback}m · 건폐율 ${d.bcr != null ? d.bcr + '%' : '?'} · 용적률 ${d.far != null ? d.far + '%' : '?'})` : `직접 입력 ${pl.w}×${pl.d}m · ${pl.floors}층`, sl ? '정북 일조 사선 적용' : '정북 일조 미적용', h.limit ? `높이 제한 ${h.limit}m` : ''].filter(Boolean) });

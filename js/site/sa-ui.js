@@ -113,7 +113,7 @@ AP.SiteStudio = (() => {
         ${multi ? `<div class="sa-tool sa-tool2"><span class="muted">왼쪽 목록에서 ${s.type === 'grid' ? '원형 그리드에 넣을 항목(최대 9)' : '분해 등각에 쌓을 층(위→아래, 최대 7)'}을 눌러 넣고 뺍니다.</span>${s[multi].map((id, i) => `<span class="sa-tag">${i + 1}. ${esc(A().byId(id).ko)}<button class="sa-mini" data-sa="mv" data-list="${multi}" data-id="${id}" data-d="-1" title="앞으로">‹</button><button class="sa-mini" data-sa="mv" data-list="${multi}" data-id="${id}" data-d="1" title="뒤로">›</button></span>`).join('')}</div>` : ''}
         ${view.type === '3d' ? `<div class="sa-stage sa-stage3d"><div class="m3 sa-m3 ${s.m3panel ? 'open' : ''}" id="sa3d"></div></div>
         <div class="sa-tool sa-exp"><span class="muted">3D 모형 — 지형에 입힌 그림: ${s.drape ? esc(an.ko) : '없음'} · 매스·그림자는 위의 ‘겹쳐 보기’로 켜고 끕니다.</span><span class="grow"></span><button data-sa="m3panel" class="ghost">${s.m3panel ? '3D 설정 닫기' : '3D 설정 · 수치지형도 · 내보내기'}</button></div>` : `
-        <div class="sa-stage" id="saStage"><div class="sa-canvas" id="saCanvas">${ctx ? '' : '<p class="muted">자료가 없습니다. 페이지 위의 [자료 받기]를 누르세요(01 대지 탭에서 주소·필지를 먼저 정하면 정확해집니다).</p>'}</div></div>
+        <div class="sa-stage" id="saStage"><div class="sa-canvas" id="saCanvas">${ctx ? '' : '<p class="muted">자료가 없습니다. 페이지 위의 [자료 받기]를 누르세요(01 01 대지 정보에서 주소·필지를 먼저 정하면 정확해집니다).</p>'}</div></div>
         <div class="sa-tool sa-exp">
           <span class="muted">내보내기</span>
           <select data-saf="paper">${['A1', 'A2', 'A3', 'A4'].map((v) => `<option ${s.paper === v ? 'selected' : ''}>${v}</option>`).join('')}</select>
