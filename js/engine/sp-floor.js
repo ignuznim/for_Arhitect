@@ -133,7 +133,7 @@ AP.SPFloor = (() => {
     const cores = r.cores.map((c) => ({ c, cr: coreCells(c, st) }));
     const inCore = (u, v) => cores.some(({ cr }) => u >= cr[0] && u < cr[2] && v >= cr[1] && v < cr[3]);
     // 외곽선
-    for (const loop of AP.SPPlan.outline(keys)) M.poly('A-BLDG', loop.map(([u, v]) => [u * st, v * st]), true, { fill: '#ffffff', w: 2 });
+    for (const loop of AP.SPPlan.outline(keys).map((l) => AP.SPPlan.smooth(l, 1))) M.poly('A-BLDG', loop.map(([u, v]) => [u * st, v * st]), true, { fill: '#ffffff', w: 2 });
     const free = new Set([...keys].filter((k) => { const [u, v] = k.split(':').map(Number); return !inCore(u, v); }));
     // 북쪽이 v 큰 쪽인지
     const dW = Bs.toW(0, 1), northIsHighV = dW[1] > 0;
@@ -366,9 +366,9 @@ AP.SPFloor = (() => {
       for (const f of r.floors) for (const x of f.cells) { const k = x.c.iu + ':' + x.c.iv; cnt.set(k, (cnt.get(k) || 0) + 1); }
       const byN = new Map();
       for (const [k, n] of cnt) { if (!byN.has(n)) byN.set(n, new Set()); byN.get(n).add(k); }
-      for (const loop of AP.SPPlan.outline(new Set(cnt.keys()))) M.poly('A-BLDG', loop.map(([u, v]) => [u * st, v * st]), true, { fill: '#ffffff', w: 2 });
+      for (const loop of AP.SPPlan.outline(new Set(cnt.keys())).map((l) => AP.SPPlan.smooth(l, 1))) M.poly('A-BLDG', loop.map(([u, v]) => [u * st, v * st]), true, { fill: '#ffffff', w: 2 });
       for (const [n, ks] of byN) {
-        for (const loop of AP.SPPlan.outline(ks)) {
+        for (const loop of AP.SPPlan.outline(ks).map((l) => AP.SPPlan.smooth(l, 1))) {
           M.poly('A-BLDG', loop.map(([u, v]) => [u * st, v * st]), true, { w: 0.6 });
         }
         const R = maxRect(ks, 2);

@@ -99,5 +99,30 @@ AP.SPPlan = (() => {
     return loops;
   }
 
-  return { walk, compartLimit, compartments, outline, key };
+  /* 계단 모양 외곽선 → 대각선 한 줄로(닫힌 다각형 Douglas–Peucker, tol: 칸 단위)
+     칸 격자 때문에 생긴 1칸 높이 계단은 사선으로 잇고, 실제 꺾인 모서리(벗어남이 tol보다 큼)는 남김 */
+  function smooth(loop, tol = 1) {
+    const n = loop.length;
+    if (n < 5) return loop;
+    const d2 = (p, a, b) => { const dx = b[0] - a[0], dy = b[1] - a[1], L = dx * dx + dy * dy; if (!L) return (p[0] - a[0]) ** 2 + (p[1] - a[1]) ** 2; const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L)); return (p[0] - a[0] - t * dx) ** 2 + (p[1] - a[1] - t * dy) ** 2; };
+    // 기준점 두 개: 0번과 가장 먼 점
+    let far = 0, fd = -1;
+    for (let i = 1; i < n; i++) { const dd = (loop[i][0] - loop[0][0]) ** 2 + (loop[i][1] - loop[0][1]) ** 2; if (dd > fd) { fd = dd; far = i; } }
+    const keep = new Uint8Array(n); keep[0] = keep[far] = 1;
+    const T = tol * tol;
+    const dp = (i, j) => { // i → j (순환)
+      const st = [[i, j]];
+      while (st.length) {
+        const [a, b] = st.pop(); const len = (b - a + n) % n; if (len < 2) continue;
+        let mi = -1, md = T;
+        for (let k = 1; k < len; k++) { const q = (a + k) % n, dd = d2(loop[q], loop[a], loop[b]); if (dd > md) { md = dd; mi = q; } }
+        if (mi >= 0) { keep[mi] = 1; st.push([a, mi], [mi, b]); }
+      }
+    };
+    dp(0, far); dp(far, 0);
+    const out = loop.filter((_, i) => keep[i]);
+    return out.length >= 3 ? out : loop;
+  }
+
+  return { walk, compartLimit, compartments, outline, smooth, key };
 })();

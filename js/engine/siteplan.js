@@ -1110,9 +1110,15 @@ AP.SitePlan = (() => {
       const groups = new Map();
       for (const x of r.floors[0].cells) { const n = cnt.get(x.c.iu + ':' + x.c.iv) || 1; if (!groups.has(n)) groups.set(n, []); groups.get(n).push(x.c); }
       const mx = Math.max(...groups.keys());
+      const SM = (ks) => AP.SPPlan.outline(ks).map((l) => AP.SPPlan.smooth(l, 1)).map((l) => P(l.map(([a, c]) => Bs.toW(a * Bs.step, c * Bs.step)))).join(' ');
+      const ns = [...groups.keys()].sort((a, b2) => a - b2);
+      // 층수 n 이상인 칸 전체를 외곽선 하나로(계단 모양은 사선으로) 낮은 층부터 겹쳐 칠함
+      for (const n of ns) {
+        const ks = new Set(); for (const [k, c] of cnt) if (c >= n) ks.add(k);
+        b += `<path d="${SM(ks)}" fill="${SHADE(n, mx)}" fill-rule="evenodd" stroke="${n === ns[0] ? '#1f2937' : 'none'}" stroke-width="${0.5 * u}"/>`;
+      }
       for (const [n, cs] of [...groups.entries()].sort((a, b2) => a[0] - b2[0])) {
         const bx = boxes(cs);
-        b += `<g fill="${SHADE(n, mx)}" stroke="${SHADE(n, mx)}" stroke-width="${0.3 * u}">${bx.map((q) => `<path d="${P([[q[0], q[1]], [q[2], q[1]], [q[2], q[3]], [q[0], q[3]]].map(([a, c]) => Bs.toW(a * Bs.step, c * Bs.step)))}"/>`).join('')}</g>`;
         const big = bx.reduce((a, q) => ((q[2] - q[0]) * (q[3] - q[1]) > (a[2] - a[0]) * (a[3] - a[1]) ? q : a));
         const c = Bs.toW((big[0] + big[2]) / 2 * Bs.step, (big[1] + big[3]) / 2 * Bs.step);
         const ar = (big[2] - big[0]) * (big[3] - big[1]) * Bs.step * Bs.step;
@@ -1129,7 +1135,7 @@ AP.SitePlan = (() => {
       const cols = ['#0e7490', '#b45309', '#7c3aed', '#15803d'];
       [...by.entries()].forEach(([z, ks], i) => {
         const col = cols[i % cols.length];
-        for (const loop of AP.SPPlan.outline(ks)) b += `<path d="${P(loop.map(([u, v]) => Bs.toW(u * Bs.step, v * Bs.step)))}" fill="${col}" fill-opacity="0.06" stroke="${col}" stroke-width="${1.3 * u}" stroke-dasharray="${2 * u} ${2 * u}"/>`;
+        for (const loop of AP.SPPlan.outline(ks).map((l) => AP.SPPlan.smooth(l, 1))) b += `<path d="${P(loop.map(([u, v]) => Bs.toW(u * Bs.step, v * Bs.step)))}" fill="${col}" fill-opacity="0.06" stroke="${col}" stroke-width="${1.3 * u}" stroke-dasharray="${2 * u} ${2 * u}"/>`;
         const R = AP.SPFloor._t.maxRect(ks, 2);
         if (R) { const q = Bs.toW((R[0] + R[2]) / 2 * Bs.step, R[1] * Bs.step + 1.5); b += `<text x="${q[0].toFixed(2)}" y="${(-q[1]).toFixed(2)}" font-size="${9 * u}" text-anchor="middle" fill="${col}" font-weight="600">${esc((AP.zoneByCode(z) || {}).name || z)}</text>`; }
       });
