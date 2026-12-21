@@ -438,7 +438,7 @@ AP.SiteGeo = (() => {
       ${L.length ? `<div class="tbl-scroll"><table class="tbl sg-tbl"><thead><tr><th>포함</th><th>#</th><th>지번 · 도로명</th><th>지목</th><th class="num">면적(㎡)</th><th>용도지역</th><th>지역·지구</th><th class="num">제척(㎡)</th><th>경계</th><th></th></tr></thead><tbody>
         ${L.map((x, i) => `<tr class="${inc(x) ? '' : 'off'}">
           <td><input type="checkbox" data-sg-p="${x.id}" data-k="include" ${inc(x) ? 'checked' : ''}></td><td>${i + 1}</td>
-          <td><input data-sg-p="${x.id}" data-k="jibun" value="${esc(x.jibun || '')}" placeholder="지번"><div class="small muted">${esc(x.address && x.address !== x.jibun ? x.address : '')}${x.pnu ? ` · PNU ${esc(x.pnu)}` : ''}</div></td>
+          <td><input data-sg-p="${x.id}" data-k="jibun" value="${esc(x.jibun || '')}" placeholder="지번"><div class="small muted">${esc(x.address && x.address !== x.jibun ? x.address : '')}${x.pnu ? ` · PNU ${esc(x.pnu)} <a href="${esc(AP.eumLand ? AP.eumLand(x.pnu) : 'https://www.eum.go.kr')}" target="_blank" rel="noopener" title="이 필지를 토지이음에서 열기">토지이음 ↗</a>` : ''}</div></td>
           <td><input data-sg-p="${x.id}" data-k="landCategory" value="${esc(x.landCategory || '')}" class="sg-s"></td>
           <td><input type="number" step="any" data-sg-p="${x.id}" data-k="area" value="${esc(x.area ?? '')}" class="n"></td>
           <td><select data-sg-p="${x.id}" data-k="zone">${zoneOpt(x.zone)}</select>${(x.landUse || []).filter((u) => AP.ZONES.some((z) => u.name.replace(/\s/g, '').includes(z.name))).length > 1 ? '<div class="small sg-warn">필지 안 용도지역 둘 이상 — 면적 확인</div>' : ''}</td>

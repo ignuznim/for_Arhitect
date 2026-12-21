@@ -139,6 +139,8 @@
   }, true);
   AP.foldOpen = (key, def) => state.tab === 'report' || !!state.ckPrint || (FOLDS[key] ?? !!def);
   const fold = AP.fold;
+  /* 토지이음 토지이용계획 열람 상세 — PNU(19자리)만으로 해당 필지가 바로 열림 */
+  AP.eumLand = (pnu) => `https://www.eum.go.kr/web/ar/lu/luLandDet.jsp?pnu=${encodeURIComponent(pnu)}&mode=search&isNoScr=script&selGbn=umd`;
 
   /* 그리는 도중(입력칸이 지워지며 생기는 blur→change 등)에 다시 그리기가 겹치면 끝난 뒤 한 번 더 그림 */
   let rendering = false, renderAgain = false;
@@ -165,7 +167,7 @@
     document.body.classList.toggle('home-mode', state.tab === 'home');
     if (state.focusAddr) {
       state.focusAddr = false;
-      const ai = view.querySelector('[data-bind="site.address"]');
+      const ai = view.querySelector('[data-addr-q]');
       if (ai) { ai.focus(); ai.setSelectionRange(ai.value.length, ai.value.length); }
     }
     if (state.tab !== 'studio' && AP.Site3D) AP.Site3D.unmount();
@@ -187,7 +189,7 @@
       <h1>어디에 지을까요?</h1>
       <p class="home-sub">대지 주소를 넣으면 용도지역·건폐율·용적률·높이·주차·필요한 인허가를 바로 검토합니다.</p>
       <div class="home-search">
-        <input data-bind="site.address" value="${esc(p.site.address || '')}" placeholder="도로명 또는 지번 주소 — 예: 마포구 월드컵북로 396" autocomplete="off" autofocus>
+        <input data-addr-q value="${esc(state.addrInput || '')}" placeholder="도로명 또는 지번 주소 — 예: 마포구 월드컵북로 396" autocomplete="off" autofocus>
         <button class="primary" data-act="lookup" ${busy ? 'disabled' : ''}>${busy ? '조회 중…' : '검토 시작'}</button>
       </div>
       ${state.addrResults.length ? `<ul class="addr-drop home-drop" role="listbox">${state.addrResults.map((a, i) => `<li class="${i === state.addrSel ? 'on' : ''}" data-act-li="pick-addr" data-i="${i}" role="option">
@@ -280,10 +282,13 @@
     <section class="card">
       <h2>대지 위치</h2>
       <div class="row gap align-end">
-        ${input(p, 'site.address', { label: (s.parcels || []).length ? '주소 검색 — 다른 곳이면 새 대지로 바뀌고, 맞닿은 필지(250m 안)면 대지 구성에 추가됩니다' : '주소(도로명 또는 지번) — Enter로 검색', cls: 'grow', ph: '예: 마포구 월드컵북로 396 또는 상암동 1601' })}
+        <label class="fld grow"><span>${(s.parcels || []).length ? '주소 검색 — 다른 곳이면 새 대지로 바뀌고, 맞닿은 필지(250m 안)면 대지 구성에 추가됩니다' : '주소(도로명 또는 지번) — Enter로 검색'}</span>
+          <input data-addr-q value="${esc(state.addrInput || '')}" placeholder="${(s.parcels || []).length ? '추가하거나 바꿀 주소 — 예: 상암동 1601' : '예: 마포구 월드컵북로 396 또는 상암동 1601'}" autocomplete="off"></label>
         <button class="primary" data-act="lookup">주소 조회</button>
         ${(s.parcels || []).length ? '<button data-act="site-new" title="지금 대지의 필지·용도지역·지역지구를 지우고 새 주소로 시작합니다">새 대지로 시작</button>' : ''}
-        <a class="btn" href="https://www.eum.go.kr/web/am/amMain.jsp" target="_blank" rel="noopener">토지이음 열기 ↗</a>
+        ${(() => { const pnu = s.pnu || ((AP.SiteGeo.active(p)[0] || {}).pnu); return pnu
+          ? `<a class="btn" href="${esc(AP.eumLand(pnu))}" target="_blank" rel="noopener" title="토지이음 토지이용계획 열람 — PNU ${esc(pnu)}">토지이음에서 보기 ↗</a>`
+          : '<a class="btn" href="https://www.eum.go.kr/web/am/amMain.jsp" target="_blank" rel="noopener" title="대지를 조회하면 그 필지가 바로 열립니다">토지이음 열기 ↗</a>'; })()}
       </div>
       ${state.addrResults.length ? `<ul class="addr-drop" role="listbox">${state.addrResults.map((a, i) => `<li class="${i === state.addrSel ? 'on' : ''}" data-act-li="pick-addr" data-i="${i}" role="option">
         <div><i class="tag">도로명</i>${a.road ? esc(a.road) : '<span class="muted">-</span>'}${a.bldg ? ` <span class="muted">(${esc(a.bldg)})</span>` : ''}</div>
@@ -991,7 +996,7 @@
     const t = e.target;
     const p = current();
     if (t.dataset && t.dataset.actSel === 'open-project' && t.value) { state.projectId = t.value; state.tab = 'review'; state.addrResults = []; state.msg = ''; return render(); }
-    if (t.id === 'projectSelect') { state.ckOpen = null; state.projectId = t.value; state.addrResults = []; state.msg = ''; return render(); }
+    if (t.id === 'projectSelect') { state.ckOpen = null; state.projectId = t.value; state.addrInput = ''; state.addrResults = []; state.msg = ''; return render(); }
     if (t.dataset.bind) {
       let v = t.type === 'checkbox' ? t.checked : t.value;
       if (t.dataset.auto != null && (v === '' || (t.dataset.auto !== '' && Number(v) === Number(t.dataset.auto)))) v = '';
@@ -1076,7 +1081,7 @@
     if (b.dataset.tabGo) { state.tab = b.dataset.tabGo; render(); return window.scrollTo(0, 0); }
     if (b.id === 'btnNewProject') {
       const np = AP.newProject('새 프로젝트'); AP.Store.saveProject(np); state.projectId = np.id; state.tab = 'home';
-      state.addrResults = []; state.msg = ''; state.focusAddr = true;
+      state.addrResults = []; state.msg = ''; state.focusAddr = true; state.addrInput = '';
       return render();
     }
     const p = current();
@@ -1115,10 +1120,10 @@
       case 'duplicate': { const np = JSON.parse(JSON.stringify(p)); np.id = AP.uid(); np.name += ' (사본)'; np.createdAt = new Date().toISOString(); AP.Store.saveProject(np); state.projectId = np.id; render(); break; }
       case 'delete': if (confirm(`'${p.name}' 프로젝트를 삭제할까요?`)) { AP.Store.deleteProject(p.id); state.projectId = null; render(); } break;
       case 'to-latest': p.law.mode = 'latest'; p.law.pins = {}; save(p); toast('모든 조항을 최신 법규로 갱신했습니다.'); render(); break;
-      case 'lookup': state.addrQuery = p.site.address; await lookupAddress(p); break;
+      case 'lookup': { const q = ((document.querySelector('[data-addr-q]') || {}).value ?? state.addrInput ?? '').trim(); state.addrQuery = q; await lookupAddress(p, q); break; }
       case 'site-new': {
         if (!confirm('지금 대지의 필지·용도지역·지역지구·조례 값을 지우고 새 주소로 시작할까요? (계획 규모·일정 등 다른 값은 그대로)')) break;
-        resetSite(p); p.site.address = ''; state.addrResults = []; state.msg = '대지를 비웠습니다. 새 주소를 검색하세요.'; save(p); render(); break;
+        resetSite(p); p.site.address = ''; state.addrInput = ''; state.addrResults = []; state.msg = '대지를 비웠습니다. 새 주소를 검색하세요.'; save(p); render(); break;
       }
       case 'pick-addr': await pickAddress(p, state.addrResults[+b.dataset.i]); break;
       case 'rec-filter': state.recFilter = b.dataset.f; render(); break;
@@ -1233,11 +1238,15 @@
     if (sg) p.site.sigungu = sg;
   }
 
-  async function lookupAddress(p) {
-    if (!p.site.address) return toast('주소를 입력하세요.');
-    const was = [p.site.region, p.site.sigungu];
-    detectPlace(p, p.site.address);
+  /* 주소 검색 — 검색칸(q)은 대지 주소와 따로 두고, 대지로 등록되면 비운다 */
+  async function lookupAddress(p, q) {
+    q = String(q ?? state.addrInput ?? '').trim();
+    if (!q) return toast('주소를 입력하세요.');
+    state.addrInput = q;
     if (!(state.caps && state.caps.vworld)) {
+      // 자동 조회 없음(수동 모드): 입력한 주소를 그대로 대지 주소로 등록
+      const was = [p.site.region, p.site.sigungu];
+      p.site.address = q; detectPlace(p, q); state.addrInput = '';
       // 자동 조회가 없을 때: 지자체가 바뀌었으면 이전 대지의 용도지역·지역지구·필지를 지운다(직접 다시 입력)
       const changed = (was[0] && p.site.region !== was[0]) || (was[1] && p.site.sigungu && p.site.sigungu !== was[1]);
       if (changed && (p.site.zone || (p.site.parcels || []).length || (p.site.flags || []).length)) { resetSite(p); state.msg = '주소의 지자체가 바뀌어 이전 대지의 필지·용도지역·지역지구를 지웠습니다. 자동 조회 불가(서버/인증키 없음) — 용도지역 등은 직접 입력하세요.'; }
@@ -1245,10 +1254,9 @@
       if (state.tab === 'home') state.tab = 'site';
       save(p); return render();
     }
-    save(p);
     try {
       state.msg = '조회 중…'; render();
-      const r = await AP.Api.searchAddress(p.site.address, state.caps);
+      const r = await AP.Api.searchAddress(q, state.caps);
       state.addrResults = r.items || []; state.addrSel = 0; state.focusAddr = true;
       state.msg = state.addrResults.length ? '검색 결과에서 대지를 선택하세요.' : '검색 결과가 없습니다.';
       if (state.addrResults.length === 1) return pickAddress(p, state.addrResults[0]);
@@ -1300,6 +1308,7 @@
       AP.SiteGeo.sync(p);
       if (/^새 프로젝트/.test(p.name || '') && p.site.address) p.name = p.site.address;
       save(p);
+      state.addrInput = ''; state.addrQuery = '';   // 대지로 등록했으니 검색칸은 비움
       if (state.tab === 'home') { state.tab = 'review'; window.scrollTo(0, 0); }
       const n = AP.SiteGeo.active(p).length;
       state.msg = `${moved ? '새 대지로 바꿨습니다(이전 주소의 필지·용도지역·지역지구는 지움) · ' : ''}${first ? '조회 완료' : `필지 추가 — 모두 ${n}필지`} · ${parsed.zone ? AP.zoneByCode(parsed.zone).name : '용도지역 자동 판별 실패(직접 선택)'}${d.ring ? '' : ' · 필지 경계 없음'}${d.landUse.filter((u) => AP.ZONES.some((z) => u.name.replace(/\s/g, '').includes(z.name))).length > 1 ? ' · 한 필지에 용도지역이 둘 이상입니다(면적 비율 확인).' : ''}`;
@@ -1337,7 +1346,7 @@
   /* 주소 입력: Enter 검색, ↑↓ 선택, Esc 닫기 */
   document.addEventListener('keydown', (e) => {
     const t = e.target;
-    if (!t.matches || !t.matches('[data-bind="site.address"]')) return;
+    if (!t.matches || !t.matches('[data-addr-q]')) return;
     const list = state.addrResults || [];
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       if (!list.length) return;
@@ -1353,9 +1362,9 @@
     const v = t.value.trim();
     if (list.length && v === (state.addrQuery || '') && state.addrSel != null && list[state.addrSel]) return pickAddress(p, list[state.addrSel]);
     state.addrQuery = v;
-    p.site.address = v;
-    lookupAddress(p);
+    lookupAddress(p, v);
   });
+  document.addEventListener('input', (e) => { if (e.target.matches && e.target.matches('[data-addr-q]')) state.addrInput = e.target.value; });
   document.addEventListener('click', (e) => {
     const li = e.target.closest('[data-act-li="pick-addr"]');
     if (li) pickAddress(current(), state.addrResults[+li.dataset.i]);

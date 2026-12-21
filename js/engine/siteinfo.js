@@ -480,7 +480,7 @@ out tags geom;`;
       <table class="tbl si-edit"><thead><tr><th>사업·계획명</th><th>유형</th><th>단계</th><th>방향</th><th>거리(m)</th><th>메모·영향</th><th></th></tr></thead><tbody>
         ${si.devs.map((r) => `<tr><td>${rowIn('devs', r, 'name', '예: ○○역세권 지구단위계획')}</td><td>${selIn('devs', r, 'kind', DEV_KIND)}</td><td>${selIn('devs', r, 'status', DEV_STATUS)}</td><td>${selIn('devs', r, 'dir', ['북', '북동', '동', '남동', '남', '남서', '서', '북서'])}</td><td>${rowIn('devs', r, 'dist', '', 'number', 'n')}</td><td>${rowIn('devs', r, 'note', '용도·높이 계획, 완공 시기 등')}</td><td><button class="x" data-si="del" data-list="devs" data-id="${r.id}">×</button></td></tr>`).join('')}
       </tbody></table>
-      <div class="row gap wrap"><button data-si="add" data-list="devs">＋ 개발계획 추가</button><span class="si-links">${links(LINKS.plan)}${p.site.pnu ? `<a href="https://www.eum.go.kr/web/ar/lu/luLandDet.jsp?isNoScr=script&mode=search&pnu=${esc(p.site.pnu)}" target="_blank" rel="noopener">이 필지 토지이용계획 ↗</a>` : ''}</span></div>
+      <div class="row gap wrap"><button data-si="add" data-list="devs">＋ 개발계획 추가</button><span class="si-links">${links(LINKS.plan)}${p.site.pnu ? `<a href="${esc(AP.eumLand(p.site.pnu))}" target="_blank" rel="noopener">이 필지 토지이용계획 ↗</a>` : ''}</span></div>
       <p class="small muted">방향·거리를 넣으면 토지이용 다이어그램에 표시됩니다.</p>
     </section>
 
