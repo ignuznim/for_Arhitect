@@ -34,7 +34,7 @@ AP.SitePlan = (() => {
     g.bsmt = g.bsmt ?? 1.0;
     g.roads = g.roads || null;
     g.opt = g.opt || {};
-    for (const sc of SCHEMES) g.opt[sc.id] = Object.assign({ on: true, fh0: sc.fh0, fh: sc.fh, unit: sc.unit }, g.opt[sc.id] || {});
+    for (const sc of SCHEMES) g.opt[sc.id] = Object.assign({ on: true, fh0: sc.fh0, fh: sc.fh, unit: sc.unit }, sc.id === 'apt' ? { mix: '59, 84' } : {}, g.opt[sc.id] || {});
     g.parapet = g.parapet ?? 0;
     g.noSun = !!g.noSun;
     g.sel = g.sel || null;
@@ -297,91 +297,11 @@ AP.SitePlan = (() => {
     }
     if (!cand.length) { res.ok = false; res.issues.push('이격 거리·일조 기준을 지키면 건축 가능한 땅이 없음'); return res; }
     res.buildable = cand.length * cellA;
-    // 건축면적 한도 안에서 층수 많은 칸부터(같으면 남쪽부터)
-    cand.sort((a, b) => b.n - a.n || a.c.y - b.c.y);
-    const nBA = Math.floor(Bs.maxBA / cellA + 1e-9);
-    const chosen = cand.slice(0, nBA);
     const pil = sc.ground === 'pilotis';
-    const maxN = chosen[0].n;
-    const sets = []; for (let k = 1; k <= maxN; k++) sets.push(chosen.filter((x) => x.n >= k));
-    // 층수·코어·용적률을 서로 맞춘다
-    let core = null, floors = null, cores = [], N = maxN, NB = 1, gfaTotal = Bs.maxGfa * 1.3, spec = null;
-    for (let it = 0; it < 4; it++) {
-      // 코어 면적 추정
-      const fl0 = sets.slice(0, N).map((s, i) => ({ k: i + 1, area: s.length * cellA, top: tops[i], fh: i ? fh : fh0 }));
-      const hh = tops[N - 1];
-      const roomOf = (a, cA) => Math.max(0, a - cA - corrA(sc, a));
-      const upc = sc.housing && unit ? Math.floor((fl0[Math.min(1, fl0.length - 1)].area * 0.8) / (unit * 1.08)) : 0;
-      spec = coreSpec(sc, { N, NB, fhMax: Math.max(fh0, fh), floors: fl0.map((f) => ({ ...f, room: roomOf(f.area, 30) })), gfaTotal, height: hh, unitsPerCore: Math.min(upc, sc.perCore || 99) }, Bs);
-      // 코어 배치(가장 높은 층 안, 북쪽에 붙임)
-      const top = topFor(sets, N, Bs, sc, pil, spec);
-      if (!top) { N--; if (N < 1) break; continue; }
-      ({ cores, N, floors } = top);
-      gfaTotal = floors.reduce((a, f) => a + f.area, 0) + NB * Bs.area0 * 0.8;
-      // 공동주택 층당 세대수 → 코어 수 다시
-      if (it >= 1) break;
-    }
-    if (!floors || !floors.length) { res.ok = false; res.issues.push('코어를 둘 수 있는 층이 없음 — 대지가 너무 좁거나 일조 제한이 큼'); return res; }
-    // 용적률 한도로 위층부터 깎기(필로티 층은 코어만 산입)
-    const coreA = cores.reduce((a, c) => a + c.area, 0);
-    let gfa = 0;
-    const keep = [];
-    for (const f of floors) {
-      const fg = f.pil ? coreA : f.area;
-      if (gfa + fg <= Bs.maxGfa + 1e-6) { gfa += fg; keep.push(f); continue; }
-      const rest = Bs.maxGfa - gfa;
-      const need = coreA + corrA(sc, rest) + (unit ? unit * 1.08 : 25);
-      if (rest >= need && !f.pil) {
-        // 코어에서 가까운 칸부터 남겨 부분 층
-        const cc = cores[0].cw;
-        const sorted = f.cells.slice().sort((a, b) => F.dist(a.c.c, cc) - F.dist(b.c.c, cc));
-        const n = Math.floor(rest / cellA + 1e-9);
-        const part = sorted.slice(0, n);
-        keep.push(Object.assign({}, f, { cells: part, area: part.length * cellA, partial: true }));
-        gfa += part.length * cellA;
-      }
-      break;
-    }
-    const Nused = N;
-    floors = keep;
-    N = floors.length;
-    if (!N) { res.ok = false; res.issues.push('용적률 한도 안에서 층을 만들 수 없음'); return res; }
-    // 용적률로 층이 줄었으면 줄어든 층수로 코어(계단 종류·승강기)를 다시 산정
-    if (N < Nused && !ctx.capN) return scheme(Bs, sc, Object.assign({}, ctx, { capN: N }));
-    // 층별 용도·세대
-    const corr = (a) => corrA(sc, a);
-    let units = 0, excl = 0, small = 0;
-    for (const f of floors) {
-      f.use = f.pil ? 'pilotis' : f.k === 1 && sc.ground === 'n2' ? 'n2' : sc.use;
-      f.gfa = f.pil ? coreA : f.area;
-      f.core = coreA;
-      f.corr = f.pil || f.use === 'n2' && N === 1 ? 0 : corr(f.area);
-      f.room = Math.max(0, f.area - (f.pil ? f.area : coreA + f.corr));
-      if ((sc.housing || sc.kind === 'offi') && f.use === sc.use && unit) {
-        f.units = Math.floor(f.room / (unit * 1.08));
-        f.excl = f.units * unit;
-        units += f.units; excl += f.excl; if (unit <= 60) small += f.units;
-      }
-    }
-    const hTop = floors[N - 1].top;
-    // 다세대 → 연립(주택 바닥면적 합계 660㎡ 초과), 16층 이상 = 다중이용(이격 강화)
-    const houseA = floors.filter((f) => f.use === sc.use).reduce((a, f) => a + f.area, 0);
-    if (sc.id === 'mh' && !ctx.rowh && houseA > 660) return scheme(Bs, sc, Object.assign({}, ctx, { rowh: true }));
-    if (!ctx.big && N >= 16 && sc.id !== 'apt') return scheme(Bs, sc, Object.assign({}, ctx, { big: true }));
-    if (sc.id === 'apt' && floors.filter((f) => f.use === 'apt').length < 5) { res.ok = false; res.issues.push(`주택 층수 ${floors.filter((f) => f.use === 'apt').length}개 층 — 아파트는 5개 층 이상(4개 층 이하면 연립·다세대)`); }
-    if (sc.housing && units < 1) { res.ok = false; res.issues.push('세대를 만들 수 있는 면적이 없음'); }
-    // 결과
-    const ba = floors[0].area;
-    res.type = sc.id === 'mh' ? (ctx.rowh ? '연립주택' : '다세대주택') : sc.id === 'apt' ? '아파트' : sc.kind === 'offi' ? '오피스텔' : sc.name;
-    Object.assign(res, { step, cellA, fh0, fh, unit, floors, N, cores, coreA, spec, ba, gfa, height: hTop, units, excl, small,
-      bcr: ba / Bs.siteEff * 100, far: gfa / Bs.siteEff * 100, houseA });
-    // 보행거리 검토
-    const stairsPts = cores.filter((c) => c.stair).map((c) => c.cw);
-    let walk = 0;
-    for (const f of floors) for (const x of f.cells) { const m = Math.min(...stairsPts.map((q) => Math.abs(q[0] - x.c.c[0]) + Math.abs(q[1] - x.c.c[1]))); if (m > walk) walk = m; }
-    res.walk = walk;
-    if (walk > spec.walk) res.issues.push(`계단까지 보행거리 약 ${fmt(walk, 0)}m > ${spec.walk}m — 계단 추가 필요(영 제34조 제1항)`);
-    if (spec.stairs >= 2 && cores.filter((c) => c.stair).length < 2) res.issues.push('직통계단 2개소를 둘 자리가 없음 — 판 형태 조정 필요');
+    const M = sc.id === 'apt' ? slabMass(Bs, sc, res, cand, { tops, cap, fh, fh0, ctx, o }) : cellMass(Bs, sc, res, cand, { tops, cap, fh, fh0, unit, ctx, pil });
+    if (M && M.redo) return scheme(Bs, sc, M.redo);
+    if (!M) { res.ok = false; if (!res.issues.length) res.issues.push('배치안을 만들 수 없음'); return res; }
+    const { floors, spec, gfa } = M, ba = res.ba;
     // 이격·일조 근거
     res.laws.push(`대지 안의 공지: 건축선 ${fmt(sb.road, 1)}m · 인접 대지경계선 ${fmt(sb.adj, 1)}m (${{ apt: '아파트', rowh: '연립주택', mh: '다세대주택', big: '다중이용 등', other: '그 밖의 건축물' }[sb.kind]})`);
     if (Bs.sl) res.laws.push(`정북 일조: ${Bs.sl.h}m 이하 ${Bs.sl.near}m, 초과 부분 높이의 1/${Math.round(1 / Bs.sl.ratio)} 이상`);
@@ -406,6 +326,135 @@ AP.SitePlan = (() => {
     res.notes.push(...spec.notes);
     return res;
   }
+  /* 아파트: 판상형 동 배치(계단실형 2세대 모듈, 인동 간격) */
+  const parseMix = (txt) => String(txt || '').split(/[,\s/]+/).map((x) => parseFloat(x)).filter((v) => v >= 20 && v <= 200).map((excl) => ({ name: `${Math.round(excl)}㎡`, excl, depth: AP.SPHousing.depthOf(excl) }));
+  function slabMass(Bs, sc, res, cand, P) {
+    const { tops, cap, fh, fh0, o } = P;
+    const types = parseMix(o.mix);
+    if (!types.length) types.push({ name: `${o.unit || 84}㎡`, excl: +o.unit || 84, depth: AP.SPHousing.depthOf(+o.unit || 84) });
+    const nmap = new Map(cand.map((x) => [x.c.iu + ':' + x.c.iv, x.n]));
+    const L = AP.SPHousing.layout(Bs, nmap, { tops, cap, minF: 5, types, maxBA: Bs.maxBA, maxGfa: Bs.maxGfa, fh });
+    if (!L || !L.dongs.length) { res.ok = false; res.issues.push('5개 층 이상 아파트 동을 놓을 수 없음 — 일조·채광·이격·인동 간격을 지키면 대지가 부족'); return null; }
+    const st = Bs.step, D = L.D, cd = L.core;
+    const mods = L.dongs.flatMap((d) => d.mods.map((m) => Object.assign(m, { dong: d })));
+    const maxF = Math.max(...mods.map((m) => m.floors));
+    const W = (m) => (m.u1 - m.u0) * st, coreArea = cd.W * cd.D;
+    const floors = [];
+    for (let k = 1; k <= maxF; k++) {
+      const ms = mods.filter((m) => m.floors >= k);
+      const area = ms.reduce((a, m) => a + W(m) * D, 0), core = ms.length * coreArea;
+      const units = ms.reduce((a, m) => a + m.tpl.n, 0), excl = ms.reduce((a, m) => a + m.tpl.a.excl + (m.tpl.b ? m.tpl.b.excl : 0), 0);
+      floors.push({ k, use: 'apt', area, gfa: area, core, corr: 0, room: area - core, units, excl, fh: k === 1 ? fh0 : fh, top: tops[k - 1], cells: [], mods: ms });
+    }
+    const rectW = (r) => [[r[0], r[1]], [r[2], r[1]], [r[2], r[3]], [r[0], r[3]]].map(([u, v]) => Bs.toW(u, v));
+    const sL = cd.D - 0.6;
+    const spec = coreSpec(sc, { N: maxF, NB: 1, fhMax: Math.max(fh0, fh), floors, gfaTotal: L.gfa * 1.3, height: tops[maxF - 1], unitsPerCore: 2 }, Bs);
+    const parts = [[`${spec.typeName}`, 2.8 * sL], ...(cd.ev ? [[`승강기 1대${cd.emerg ? '(비상용 겸용)' : ''}`, 2.6 * 2.5]] : []), ['계단실 홀·전실', Math.max(0, coreArea - 2.8 * sL - (cd.ev ? 6.5 : 0))]];
+    const cores = mods.map((m) => ({ ring: rectW(m.core), cw: Bs.toW((m.core[0] + m.core[2]) / 2, (m.core[1] + m.core[3]) / 2), area: coreArea, stair: true, main: true, parts, ev: cd.ev ? 1 : 0, dong: m.dong.no, mod: m }));
+    let units = 0, excl = 0, small = 0;
+    for (const m of mods) for (const t of [m.tpl.a, m.tpl.b].filter(Boolean)) { units += m.floors; excl += m.floors * t.excl; if (t.excl <= 60) small += m.floors; }
+    // 세대 안 가장 먼 곳에서 계단실 출입구(코어 남쪽 면 가운데)까지
+    let walk = 0;
+    for (const m of mods) { const door = [(m.core[0] + m.core[2]) / 2, m.core[1]]; for (const un of m.units) for (const q of un.poly) walk = Math.max(walk, Math.abs(q[0] - door[0]) + Math.abs(q[1] - door[1])); }
+    res.walk = walk;
+    res.type = '아파트';
+    Object.assign(res, { step: st, cellA: st * st, fh0, fh, unit: units ? excl / units : 0, floors, N: maxF, cores, coreA: cores.length * coreArea, spec, ba: L.ba, gfa: L.gfa, height: tops[maxF - 1],
+      units, excl, small, bcr: L.ba / Bs.siteEff * 100, far: L.gfa / Bs.siteEff * 100, houseA: L.gfa, dongs: L.dongs, slab: L, byType: L.byType, types });
+    const gr = AP.Law.value(Bs.p, 'housing.gap');
+    res.laws.push(`동 사이 거리(인동 간격): 남쪽 동이 낮으면 높은 동 ${gr.high}H·낮은 동 ${gr.low}H, 아니면 ${gr.a}H 이상 · 측벽 ${gr.sideSide}m(영 제86조 제3항 제2호)`);
+    res.laws.push(`판상형 계단실형 — 코어당 층마다 2세대(직통계단 1개소, 영 제34조 제2항 단서), 동 깊이 ${fmt(D, 1)}m`);
+    return { floors, spec, gfa: L.gfa };
+  }
+  /* 격자 매스(근생·업무·오피스텔·다세대): 건축면적 한도 안에서 층수 많은 칸부터 */
+  function cellMass(Bs, sc, res, cand, P) {
+    const { tops, cap, fh, fh0, unit, ctx, pil } = P;
+    const step = Bs.step, cellA = step * step;
+    // 건축면적 한도 안에서 층수 많은 칸부터(같으면 남쪽부터)
+    cand.sort((a, b) => b.n - a.n || a.c.y - b.c.y);
+    const nBA = Math.floor(Bs.maxBA / cellA + 1e-9);
+    const chosen = cand.slice(0, nBA);
+    const maxN = chosen[0].n;
+    const sets = []; for (let k = 1; k <= maxN; k++) sets.push(chosen.filter((x) => x.n >= k));
+    // 층수·코어·용적률을 서로 맞춘다
+    let core = null, floors = null, cores = [], N = maxN, NB = 1, gfaTotal = Bs.maxGfa * 1.3, spec = null, walkInfo = null;
+    // 용적률 한도로 실제 올라갈 층수를 먼저 어림(승강기 대수·계단 종류가 과하게 잡히지 않게)
+    { let acc = 0, k = 0; while (k < maxN) { const a = pil && k === 0 ? 40 : sets[k].length * cellA; if (acc + a > Bs.maxGfa + 1e-6) { k++; break; } acc += a; k++; } N = Math.max(1, Math.min(maxN, k)); }
+    for (let it = 0; it < 4; it++) {
+      // 코어 면적 추정
+      const fl0 = sets.slice(0, N).map((s, i) => ({ k: i + 1, area: s.length * cellA, top: tops[i], fh: i ? fh : fh0 }));
+      const hh = tops[N - 1];
+      const roomOf = (a, cA) => Math.max(0, a - cA - corrA(sc, a));
+      const upc = sc.housing && unit ? Math.floor((fl0[Math.min(1, fl0.length - 1)].area * 0.8) / (unit * 1.08)) : 0;
+      spec = coreSpec(sc, { N, NB, fhMax: Math.max(fh0, fh), floors: fl0.map((f) => ({ ...f, room: roomOf(f.area, 30) })), gfaTotal, height: hh, unitsPerCore: Math.min(upc, sc.perCore || 99) }, Bs);
+      // 코어 배치(가장 높은 층 안, 북쪽에 붙임)
+      const top = topFor(sets, N, Bs, sc, pil, spec);
+      if (!top) { N--; if (N < 1) break; continue; }
+      ({ cores, N, floors } = top); walkInfo = top.walkInfo;
+      gfaTotal = floors.reduce((a, f) => a + f.area, 0) + NB * Bs.area0 * 0.8;
+      // 공동주택 층당 세대수 → 코어 수 다시
+      if (it >= 1) break;
+    }
+    if (!floors || !floors.length) { res.ok = false; res.issues.push('코어를 둘 수 있는 층이 없음 — 대지가 너무 좁거나 일조 제한이 큼'); return null; }
+    // 용적률 한도로 위층부터 깎기(필로티 층은 코어만 산입)
+    const coreA = cores.reduce((a, c) => a + c.area, 0);
+    let gfa = 0;
+    const keep = [];
+    for (const f of floors) {
+      const fg = f.pil ? coreA : f.area;
+      if (gfa + fg <= Bs.maxGfa + 1e-6) { gfa += fg; keep.push(f); continue; }
+      const rest = Bs.maxGfa - gfa;
+      const need = coreA + corrA(sc, rest) + (unit ? unit * 1.08 : 25);
+      if (rest >= need && !f.pil) {
+        // 코어에서 가까운 칸부터 남겨 부분 층
+        const cc = cores[0].cw;
+        const sorted = f.cells.slice().sort((a, b) => F.dist(a.c.c, cc) - F.dist(b.c.c, cc));
+        const n = Math.floor(rest / cellA + 1e-9);
+        const part = sorted.slice(0, n);
+        keep.push(Object.assign({}, f, { cells: part, area: part.length * cellA, partial: true }));
+        gfa += part.length * cellA;
+      }
+      break;
+    }
+    const Nused = N;
+    floors = keep;
+    N = floors.length;
+    if (!N) { res.ok = false; res.issues.push('용적률 한도 안에서 층을 만들 수 없음'); return null; }
+    // 용적률로 층이 줄었으면 줄어든 층수로 코어(계단 종류·승강기)를 다시 산정
+    if (N < Nused && !ctx.capN) return { redo: Object.assign({}, ctx, { capN: N }) };
+    // 층별 용도·세대
+    const corr = (a) => corrA(sc, a);
+    let units = 0, excl = 0, small = 0;
+    for (const f of floors) {
+      f.use = f.pil ? 'pilotis' : f.k === 1 && sc.ground === 'n2' ? 'n2' : sc.use;
+      f.gfa = f.pil ? coreA : f.area;
+      f.core = coreA;
+      f.corr = f.pil || f.use === 'n2' && N === 1 ? 0 : corr(f.area);
+      f.room = Math.max(0, f.area - (f.pil ? f.area : coreA + f.corr));
+      if ((sc.housing || sc.kind === 'offi') && f.use === sc.use && unit) {
+        f.units = Math.floor(f.room / (unit * 1.08));
+        f.excl = f.units * unit;
+        units += f.units; excl += f.excl; if (unit <= 60) small += f.units;
+      }
+    }
+    const hTop = floors[N - 1].top;
+    // 다세대 → 연립(주택 바닥면적 합계 660㎡ 초과), 16층 이상 = 다중이용(이격 강화)
+    const houseA = floors.filter((f) => f.use === sc.use).reduce((a, f) => a + f.area, 0);
+    if (sc.id === 'mh' && !ctx.rowh && houseA > 660) return { redo: Object.assign({}, ctx, { rowh: true }) };
+    if (!ctx.big && N >= 16 && sc.id !== 'apt') return { redo: Object.assign({}, ctx, { big: true }) };
+    if (sc.id === 'apt' && floors.filter((f) => f.use === 'apt').length < 5) { res.ok = false; res.issues.push(`주택 층수 ${floors.filter((f) => f.use === 'apt').length}개 층 — 아파트는 5개 층 이상(4개 층 이하면 연립·다세대)`); }
+    if (sc.housing && units < 1) { res.ok = false; res.issues.push('세대를 만들 수 있는 면적이 없음'); }
+    // 결과
+    const ba = floors[0].area;
+    res.type = sc.id === 'mh' ? (ctx.rowh ? '연립주택' : '다세대주택') : sc.id === 'apt' ? '아파트' : sc.kind === 'offi' ? '오피스텔' : sc.name;
+    Object.assign(res, { step, cellA, fh0, fh, unit, floors, N, cores, coreA, spec, ba, gfa, height: hTop, units, excl, small,
+      bcr: ba / Bs.siteEff * 100, far: gfa / Bs.siteEff * 100, houseA });
+    // 보행거리 검토
+    const walk = walkInfo ? walkInfo.max : 0;
+    res.walk = walk; res.walkInfo = walkInfo;
+    if (walk > spec.walk) res.issues.push(`계단까지 보행거리 약 ${fmt(walk, 0)}m > ${spec.walk}m — 계단 추가 필요(영 제34조 제1항)`);
+    if (spec.stairs >= 2 && cores.filter((c) => c.stair).length < 2) res.issues.push('직통계단 2개소를 둘 자리가 없음 — 판 형태 조정 필요');
+    return { floors, spec, gfa };
+  }
   const useShort = (u, r) => (u === 'pilotis' ? '필로티(주차)' : u === 'n2' ? '근린생활' : r.sc.kind === 'offi' ? '오피스텔' : u === 'apt' ? '아파트' : u === 'mh' ? r.type : u === 'off' ? '업무' : ((AP.useByCode(u) || {}).name || u));
   const corrA = (sc, a) => (sc.housing ? 0 : sc.kind === 'offi' ? 1.8 * a / (2 * 7 + 1.8) : sc.id === 'off' ? a * 0.06 : a * 0.04);
 
@@ -420,7 +469,9 @@ AP.SitePlan = (() => {
       const unit = +settings(Bs.p).opt[sc.id].unit || sc.unit || 0;
       let nCore = 1;
       if (sc.housing && unit) { const upf = Math.floor(plate * 0.82 / (unit * 1.08)); nCore = Math.max(1, Math.ceil(upf / (sc.perCore || 4))); }
-      const dims = (A) => { const d = Math.min(8, Math.max(spec.sL + 0.4, Math.sqrt(A / 1.3))); return [A / d, d]; };
+      else nCore = Math.max(1, Math.ceil(spec.main.area / 140)); // 큰 코어는 둘 이상으로 나눔(계단도 나뉨)
+      const each = spec.main.area / nCore + (nCore > 1 && !sc.housing ? (nCore - 1) * spec.sub.area / nCore : 0);
+      const dims = (A) => { const d = Math.min(9, Math.max(spec.sL + 0.4, Math.sqrt(A / 1.3))); return [A / d, d]; };
       const list = [];
       const take = (r) => { for (let u = r[0]; u < r[2]; u++) for (let v = r[1]; v < r[3]; v++) map.delete(u + ':' + v); };
       const ctr = (r) => Bs.toW((r[0] + r[2]) / 2 * step, (r[1] + r[3]) / 2 * step);
@@ -429,7 +480,7 @@ AP.SitePlan = (() => {
       let gx = 0, gy = 0; for (const x of topSet) { gx += x.c.c[0]; gy += x.c.c[1]; } gx /= topSet.length || 1; gy /= topSet.length || 1;
       let fail = false;
       for (let i = 0; i < nCore; i++) {
-        const [w, d] = dims(spec.main.area);
+        const [w, d] = dims(each);
         const a = Math.ceil(w / step), b = Math.ceil(d / step);
         const prev = list.map((c) => c.cw);
         const r = placeRect(map, a, b, (rr) => {
@@ -441,7 +492,7 @@ AP.SitePlan = (() => {
         });
         if (!r) { fail = true; break; }
         take(r);
-        list.push({ r, cw: ctr(r), ring: ring(r), area: (r[2] - r[0]) * (r[3] - r[1]) * cellA, stair: true, main: true, parts: spec.main.parts, ev: spec.main.ev });
+        list.push({ r, cw: ctr(r), ring: ring(r), area: (r[2] - r[0]) * (r[3] - r[1]) * cellA, stair: true, main: true, parts: nCore > 1 ? spec.main.parts.map(([n, a]) => [n, a / nCore]) : spec.main.parts, ev: Math.ceil(spec.main.ev / nCore) });
       }
       if (fail) continue;
       // 둘째 직통계단: 판 대각선의 1/2(스프링클러 시 1/3) 이상 떨어지게
@@ -454,11 +505,30 @@ AP.SitePlan = (() => {
         const r = placeRect(map, a, b, (rr) => { const q = ctr(rr); const dd = F.dist(q, list[0].cw); return (dd >= minD ? 1000 : dd * 10) - F.polyDist(q, Bs.ring) * 4; });
         if (r) { take(r); const q = ctr(r); list.push({ r, cw: q, ring: ring(r), area: (r[2] - r[0]) * (r[3] - r[1]) * cellA, stair: true, main: false, parts: spec.sub.parts, ev: 0, sep: F.dist(q, list[0].cw), minSep: minD }); }
       }
+      // 피난 보행거리(최단 경로) — 넘으면 가장 먼 곳 가까이에 직통계단을 더 둔다(영 제34조 제1항)
+      const K = AP.SPPlan.key;
+      const evalWalk = () => {
+        const cs = list.map((c) => ({ r: c.r, stair: c.stair }));
+        const idx = [...new Set([0, Math.floor((N - 1) / 2), N - 1])];
+        let worst = null;
+        for (const i of idx) { const w = AP.SPPlan.walk(new Set(sets[i].map((x) => K(x.c.iu, x.c.iv))), cs, step); if (!worst || w.max > worst.max) worst = Object.assign(w, { k: i + 1 }); }
+        return worst;
+      };
+      let W = evalWalk(), added = 0;
+      while (W && W.far && W.max > spec.walk && added < 6) {
+        const [fu, fv] = W.far.split(':').map(Number);
+        const a = Math.ceil(3.2 / step), b = Math.ceil((spec.sL + 0.6) / step);
+        const r = placeRect(map, a, b, (rr) => -Math.hypot((rr[0] + rr[2]) / 2 - fu, (rr[1] + rr[3]) / 2 - fv) - F.polyDist(ctr(rr), Bs.ring) * 0.5);
+        if (!r) break;
+        take(r); added++;
+        list.push({ r, cw: ctr(r), ring: ring(r), area: (r[2] - r[0]) * (r[3] - r[1]) * cellA, stair: true, main: false, parts: spec.sub.parts, ev: 0, why: '보행거리' });
+        W = evalWalk();
+      }
       const floors = sets.slice(0, N).map((s, i) => ({ k: i + 1, cells: s, area: s.length * cellA, pil: pil && i === 0 }));
       const o = settings(Bs.p).opt[sc.id];
       const f0 = Math.max(2.4, +o.fh0 || sc.fh0), f1 = Math.max(2.4, +o.fh || sc.fh);
       floors.forEach((f, i) => { f.fh = i ? f1 : f0; f.top = f0 + i * f1 + (+settings(Bs.p).parapet || 0); });
-      return { cores: list, N, floors };
+      return { cores: list, N, floors, walkInfo: W };
     }
     return null;
   }
@@ -630,7 +700,23 @@ AP.SitePlan = (() => {
     // 지하층 외곽
     if (r && r.pk && r.pk.Bm) b += `<path d="${P(r.pk.Bm)}" fill="none" stroke="#8b5cf6" stroke-width="${1.2 * u}" stroke-dasharray="${5 * u} ${3 * u}"/>`;
     // 매스(층수별 음영)
-    if (r && r.ok) {
+    if (r && r.ok && r.dongs) {
+      const mx = Math.max(...r.dongs.map((d) => d.floors));
+      const RW = (q) => [[q[0], q[1]], [q[2], q[1]], [q[2], q[3]], [q[0], q[3]]].map(([a, c]) => Bs.toW(a, c));
+      for (const d of r.dongs) {
+        for (const m of d.mods) {
+          b += `<path d="${P(RW(m.rect))}" fill="${SHADE(m.floors, mx)}" stroke="#1f2937" stroke-width="${0.6 * u}"/>`;
+          for (const un of m.units) b += `<path d="${P(un.poly.map(([a, c]) => Bs.toW(a, c)))}" fill="none" stroke="#fff" stroke-width="${0.5 * u}"/>`;
+          const c = Bs.toW((m.rect[0] + m.rect[2]) / 2, m.rect[1] + 2.2);
+          b += `<text x="${c[0].toFixed(2)}" y="${(-c[1]).toFixed(2)}" font-size="${8.5 * u}" text-anchor="middle" fill="${m.floors / mx > 0.55 ? '#fff' : '#1f2937'}">${m.floors}F</text>`;
+        }
+        const c = Bs.toW((d.u0 * Bs.step + d.u1 * Bs.step) / 2, (d.v0 * Bs.step + d.v1 * Bs.step) / 2);
+        b += `<text x="${c[0].toFixed(2)}" y="${(-c[1]).toFixed(2)}" font-size="${12 * u}" font-weight="700" text-anchor="middle" dominant-baseline="middle" fill="${d.floors / mx > 0.55 ? '#fff' : '#1f2937'}">${d.no}동</text>`;
+      }
+      if (r.pk && r.pk.ramp) b += `<path d="${P(r.pk.ramp.ring)}" fill="url(#sp-hatch)" stroke="#8b5cf6" stroke-width="${1 * u}"/>
+        <line x1="${r.pk.ramp.top[0]}" y1="${-r.pk.ramp.top[1]}" x2="${r.pk.ramp.bot[0]}" y2="${-r.pk.ramp.bot[1]}" stroke="#8b5cf6" stroke-width="${1.6 * u}" marker-end="url(#sp-ar)"/>`;
+      for (const c of r.cores) b += `<path d="${P(c.ring)}" fill="#1f2937" stroke="#fff" stroke-width="${0.5 * u}"/>`;
+    } else if (r && r.ok) {
       const cnt = new Map();
       for (const f of r.floors) for (const x of f.cells) { const k = x.c.iu + ':' + x.c.iv; cnt.set(k, (cnt.get(k) || 0) + 1); }
       const groups = new Map();
@@ -673,8 +759,16 @@ AP.SitePlan = (() => {
     const cnt = new Map();
     for (const f of r.floors) for (const c of f.cells) { const k = c.c.iu + ':' + c.c.iv; cnt.set(k, Math.max(cnt.get(k) || 0, f.k)); }
     const near = r.floors[0].cells.filter((c) => Math.abs(c.c.c[0] - x) <= Bs.step * 0.75);
+    const bars = [];
+    if (r.dongs) for (const d of r.dongs) for (const m of d.mods) {
+      // 이 동이 남북선(x)과 만나는 구간
+      const pts = [[m.rect[0], m.rect[1]], [m.rect[2], m.rect[1]], [m.rect[2], m.rect[3]], [m.rect[0], m.rect[3]]].map(([a, c]) => Bs.toW(a, c));
+      const ys = []; for (let i = 0; i < 4; i++) { const a = pts[i], c = pts[(i + 1) % 4]; if ((a[0] > x) !== (c[0] > x)) ys.push(a[1] + (c[1] - a[1]) * (x - a[0]) / (c[0] - a[0])); }
+      if (ys.length === 2) bars.push({ y0: Math.min(...ys), y1: Math.max(...ys), h: r.floors[m.floors - 1].top - (+settings(Bs.p).parapet || 0), no: d.no });
+    }
     const H = Math.max(r.height + 4, 12), Wd = Y1 - Y0, u = Math.max(Wd, H) / 380;
     let b = `<line x1="${Y0}" y1="0" x2="${Y1}" y2="0" stroke="#111" stroke-width="${1.4 * u}"/>`;
+    for (const q of bars) b += `<rect x="${q.y0.toFixed(2)}" y="${(-q.h).toFixed(2)}" width="${(q.y1 - q.y0).toFixed(2)}" height="${q.h.toFixed(2)}" fill="#9fb7d3" stroke="#1f2937" stroke-width="${0.4 * u}"/><text x="${((q.y0 + q.y1) / 2).toFixed(2)}" y="${(-q.h - 1.2 * u).toFixed(2)}" font-size="${8 * u}" text-anchor="middle">${q.no}동</text>`;
     for (const c of near) {
       const n = cnt.get(c.c.iu + ':' + c.c.iv) || 0;
       const top = r.floors[n - 1] ? r.floors[n - 1].top - (+settings(Bs.p).parapet || 0) : 0;
@@ -832,10 +926,10 @@ AP.SitePlan = (() => {
         </section>
         <section class="card">
           <h3>용도별 가정</h3>
-          <div class="tbl-scroll"><table class="tbl"><thead><tr><th>안</th><th>검토</th><th>1층 층고</th><th>기준층 층고</th><th>전용면적</th></tr></thead><tbody>
+          <div class="tbl-scroll"><table class="tbl"><thead><tr><th>안</th><th>검토</th><th>1층 층고</th><th>기준층 층고</th><th>전용면적(타입)</th></tr></thead><tbody>
             ${SCHEMES.map((sc) => { const o = g.opt[sc.id]; return `<tr><td>${esc(sc.name)}</td><td><input type="checkbox" data-sp-o="${sc.id}.on" ${o.on ? 'checked' : ''}></td>
               <td><input type="number" step="0.1" class="w5" data-sp-o="${sc.id}.fh0" value="${esc(o.fh0)}"></td><td><input type="number" step="0.1" class="w5" data-sp-o="${sc.id}.fh" value="${esc(o.fh)}"></td>
-              <td>${sc.unit ? `<input type="number" step="1" class="w5" data-sp-o="${sc.id}.unit" value="${esc(o.unit)}"> ㎡` : '-'}</td></tr>`; }).join('')}
+              <td>${sc.id === 'apt' ? `<input type="text" class="w8" data-sp-o="apt.mix" value="${esc(o.mix)}" title="전용면적(㎡)을 쉼표로 — 예: 59, 84"> ㎡` : sc.unit ? `<input type="number" step="1" class="w5" data-sp-o="${sc.id}.unit" value="${esc(o.unit)}"> ㎡` : '-'}</td></tr>`; }).join('')}
           </tbody></table></div>
           <p class="small muted">층고를 낮추면 일조 사선 안에 층이 더 들어갑니다. 공동주택 층고 2.9m(바닥 두께 포함), 근생 1층 4.5m가 통상값입니다.</p>
         </section>
@@ -909,5 +1003,5 @@ AP.SitePlan = (() => {
     if (S.key === sigOf(p) && S.res) draw(); else later();
   }
 
-  return { mount, compute, selected, apply, overview, csv, svg, section, localRing, SCHEMES, settings, _S: S };
+  return { mount, compute, selected, apply, overview, csv, svg, section, localRing, SCHEMES, settings, _S: S, _t: { base, scheme, topFor, placeRect, coreSpec } };
 })();
