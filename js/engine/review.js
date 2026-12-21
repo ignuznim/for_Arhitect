@@ -156,10 +156,13 @@ AP.Review = {
 
     /* ── 4. 높이 · 일조 ───────────────────────────── */
     const h = {};
-    if (zone && zone.residential) {
+    // 정북 일조(건축법 제61조 제1항)는 전용·일반주거지역 안에 있는 부분에 적용 — 대지 일부만 걸려도 그 부분에는 적용
+    const resParts = (s.zones || []).filter((z) => (AP.zoneByCode(z.zone) || {}).residential && num(z.area) > 0);
+    if ((zone && zone.residential) || resParts.length) {
       const sl = val('sunlight');
       h.sunlight = sl;
       h.applies = true;
+      if (!(zone && zone.residential)) { h.partial = resParts.map((z) => z.zone); out.notes.push(`대지 일부(${resParts.map((z) => AP.zoneByCode(z.zone).name).join(', ')})가 전용·일반주거지역 — 그 부분에 정북 일조 높이 제한 적용(건축법 제61조 제1항). 04 배치 계획은 칸마다 용도지역을 구분해 적용합니다.`); }
       const steps = [];
       const maxH = Math.max(est.height || 0, 30);
       for (let x = 3; x <= Math.min(maxH, 60); x += 3) steps.push({ h: x, d: x <= sl.h ? sl.near : round(x * sl.ratio, 2) });

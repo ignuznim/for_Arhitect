@@ -43,12 +43,21 @@ AP.Api = {
   law(q) { return this.get('/api/law', { q }); },
 };
 
-/* 토지이용계획 문자열 → 용도지역 코드 / 지역지구 플래그 */
+/* 토지이용계획 → 용도지역 코드 / 지역지구 플래그
+ *  names: 문자열 배열 또는 { name, conflict } 배열. conflict(저촉 여부)가 '접합'이면 필지 밖(맞닿기만 함)이라 뺌.
+ *  zones: 필지에 걸치는 용도지역 전부('포함'·'저촉'), zone: 대표(첫째) — 면적은 도형으로 따로 구함 */
 AP.parseLandUse = (names) => {
-  const joined = names.join(' | ');
-  let zone = '';
-  const zones = AP.ZONES.slice().sort((a, b) => b.name.length - a.name.length);
-  for (const z of zones) if (names.some((n) => n.replace(/\s/g, '').includes(z.name))) { zone = z.code; break; }
+  const items = (names || []).map((n) => (typeof n === 'string' ? { name: n, conflict: '' } : { name: n.name || '', conflict: n.conflict || '' }));
+  const inside = items.filter((u) => !/접합/.test(u.conflict));
+  const joined = inside.map((u) => u.name).join(' | ');
+  const sorted = AP.ZONES.slice().sort((a, b) => b.name.length - a.name.length);
+  const zones = [];
+  for (const u of inside) {
+    const nm = u.name.replace(/\s/g, '');
+    const z = sorted.find((x) => nm.includes(x.name));
+    if (z && !zones.includes(z.code)) zones.push(z.code);
+  }
+  const zone = zones[0] || '';
   const flags = AP.FLAGS.filter((f) => f.keywords.some((k) => joined.includes(k))).map((f) => f.id);
-  return { zone, flags };
+  return { zone, zones, flags };
 };

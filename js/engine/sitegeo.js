@@ -24,7 +24,7 @@ AP.SiteGeo = (() => {
       s.parcels = [];
       // 이전 버전: 단일 필지 정보를 첫 필지로
       if (s.pnu || (s.jibun && num(s.siteArea))) {
-        const parsed = AP.parseLandUse((s.landUseRaw || []).map((u) => u.name));
+        const parsed = AP.parseLandUse(s.landUseRaw || []);
         s.parcels.push({ id: uid(), address: s.address, jibun: s.jibun, pnu: s.pnu, lon: s.lon, lat: s.lat, area: num(s.siteArea), landCategory: s.landCategory,
           landUse: s.landUseRaw || [], zone: s.zone || parsed.zone, flags: parsed.flags, ring: null, include: true, excl: '' });
         s.flagsAuto = parsed.flags;
@@ -33,6 +33,8 @@ AP.SiteGeo = (() => {
     return s.parcels;
   }
   const active = (p) => list(p).filter(inc);
+  /* 필지 안 용도지역 부분 — 둘 이상이고 면적이 모두 있을 때만 */
+  const partsOf = (x) => { const zp = (x.zoneParts || []).filter((z) => z.zone && +z.area > 0).map((z) => ({ zone: z.zone, area: +z.area })); return zp.length > 1 ? zp : null; };
 
   /* ── 경계 합치기 ─────────────────────────────── */
   /* 지적 필지(미터 좌표 링)들을 합친 외곽. 맞닿은 변(다른 필지의 꼭짓점이 변 위에 있는 경우 포함)은 지운다. */
@@ -138,12 +140,15 @@ AP.SiteGeo = (() => {
     const P = active(p);
     let cad = 0, excl = 0;
     const zA = {};
+    for (const x of all) if (!x.zones && (x.landUse || []).length) x.zones = AP.parseLandUse(x.landUse).zones;
     for (const x of P) {
       const a = num(x.area) ?? (x.ring ? Math.abs(F.area(x.ring.map((q) => fwd(q)))) : 0);
       const e = Math.min(a, num(x.excl) || 0);
       cad += a; excl += e;
-      const z = x.zone || s.zone || '';
-      zA[z] = (zA[z] || 0) + (a - e);
+      // 한 필지 안 용도지역별 면적(도형 산정 또는 입력) — 제척 면적은 비율대로 뺌
+      const zp = partsOf(x);
+      if (zp) { const t = zp.reduce((q, z) => q + z.area, 0); for (const z of zp) zA[z.zone] = (zA[z.zone] || 0) + (a - e) * z.area / t; }
+      else { const z = x.zone || s.zone || ''; zA[z] = (zA[z] || 0) + (a - e); }
     }
     const b = boundary(p);
     const site = b.src === 'plan' ? b.area : cad - excl;
@@ -441,7 +446,7 @@ AP.SiteGeo = (() => {
           <td><input data-sg-p="${x.id}" data-k="jibun" value="${esc(x.jibun || '')}" placeholder="지번"><div class="small muted">${esc(x.address && x.address !== x.jibun ? x.address : '')}${x.pnu ? ` · PNU ${esc(x.pnu)} <a href="${esc(AP.eumLand ? AP.eumLand(x.pnu) : 'https://www.eum.go.kr')}" target="_blank" rel="noopener" title="이 필지를 토지이음에서 열기">토지이음 ↗</a>` : ''}</div></td>
           <td><input data-sg-p="${x.id}" data-k="landCategory" value="${esc(x.landCategory || '')}" class="sg-s"></td>
           <td><input type="number" step="any" data-sg-p="${x.id}" data-k="area" value="${esc(x.area ?? '')}" class="n"></td>
-          <td><select data-sg-p="${x.id}" data-k="zone">${zoneOpt(x.zone)}</select>${(x.landUse || []).filter((u) => AP.ZONES.some((z) => u.name.replace(/\s/g, '').includes(z.name))).length > 1 ? '<div class="small sg-warn">필지 안 용도지역 둘 이상 — 면적 확인</div>' : ''}</td>
+          <td>${zoneCell(x, zoneOpt)}</td>
           <td class="small">${(x.flags || []).map((f) => esc((AP.flagById(f) || {}).name || f)).join(', ') || '<span class="muted">-</span>'}</td>
           <td><input type="number" step="any" data-sg-p="${x.id}" data-k="excl" value="${esc(x.excl ?? '')}" class="n" placeholder="0"></td>
           <td class="small">${x.ring ? '<b class="badge ok">있음</b>' : '<span class="muted">없음</span>'}</td>
@@ -503,6 +508,26 @@ AP.SiteGeo = (() => {
   }
   function commit(p, msg) { sync(p); ctx.save(p); if (msg) ctx.toast(msg); ctx.render(); }
 
+  /* 필지 용도지역 칸: 하나면 고르기, 둘 이상이면 지역별 면적 */
+  function zoneCell(x, zoneOpt) {
+    const zp = x.zoneParts || [];
+    if (zp.length < 2) return `<select data-sg-p="${x.id}" data-k="zone">${zoneOpt(x.zone)}</select>
+      ${(x.zones || []).length > 1 ? `<div class="small sg-warn">필지 안 용도지역 ${x.zones.length}개 <button class="link" data-sg="zsplit" data-id="${x.id}">지역별 면적 나누기</button></div>` : ''}`;
+    const sum = zp.reduce((a, z) => a + (+z.area || 0), 0), A = num(x.area);
+    const miss = zp.some((z) => z.area === '' || z.area == null);
+    return `<div class="sg-zp">${zp.map((z, i) => `<div class="row gap"><select data-sg-zp="${x.id}:${i}:zone">${zoneOpt(z.zone)}</select><input type="number" step="any" class="n" data-sg-zp="${x.id}:${i}:area" value="${esc(z.area ?? '')}" placeholder="㎡"></div>`).join('')}
+      <div class="small ${miss || (A && Math.abs(sum - A) > 0.5) ? 'sg-warn' : 'muted'}">${x.zoneSrc === 'vworld' ? `용도지역 도형으로 산정(${esc(x.zoneAt || '')})` : '직접 입력'}${A ? ` · 합계 ${fmt(sum)} / 필지 ${fmt(A)}㎡` : ''}${miss ? ' — 면적을 넣어 주세요' : ''}${x.zoneErr && x.zoneSrc !== 'vworld' ? ` · 자동 산정 실패: ${esc(x.zoneErr)}` : ''}
+      <button class="link" data-sg="zsplit" data-id="${x.id}">도형으로 다시</button> <button class="link" data-sg="zone1" data-id="${x.id}">하나로</button></div></div>`;
+  }
+  async function zsplit(p, x) {
+    if (!x.zones || x.zones.length < 2) x.zones = [...new Set([x.zone, ...(x.zoneParts || []).map((z) => z.zone)].filter(Boolean))];
+    if (x.zones.length < 2) x.zones = [x.zone, ''].filter(Boolean);
+    ctx.toast('용도지역 도형으로 필지 안 면적을 계산하는 중…');
+    delete x.zoneErr;
+    const r = await AP.ZoneGeo.apply(x);
+    commit(p, r ? `용도지역별 면적: ${x.zoneParts.map((z) => `${(AP.zoneByCode(z.zone) || {}).name || z.zone} ${fmt(z.area)}㎡`).join(' + ')}` : `자동 산정 실패(${x.zoneErr || ''}) — 면적을 직접 넣어 주세요.`);
+  }
+
   async function fetchGeom(p) {
     const L = list(p).filter((x) => !x.ring && x.pnu);
     if (!L.length) return;
@@ -535,6 +560,8 @@ AP.SiteGeo = (() => {
     }
     if (act === 'add-manual') { list(p).push({ id: uid(), jibun: '', area: '', zone: p.site.zone || '', flags: [], landUse: [], include: true, excl: '', ring: null }); return commit(p); }
     if (act === 'geom') return fetchGeom(p);
+    if (act === 'zsplit') { const x = list(p).find((q) => q.id === b.dataset.id); if (x) zsplit(p, x); return; }
+    if (act === 'zone1') { const x = list(p).find((q) => q.id === b.dataset.id); if (x) { x.zone = (x.zoneParts || [])[0] ? x.zoneParts[0].zone : x.zone; delete x.zoneParts; delete x.zoneRings; x.zoneSrc = 'one'; } return commit(p, '필지를 용도지역 하나로 봅니다.'); }
     if (act === 'plan-del') { delete p.site.planB; return commit(p, '계획 대지경계를 지웠습니다. 지적 경계로 계획합니다.'); }
     if (act === 'refit') { PICK.on = false; PICK.a = null; place(p, +p.site.planB.ci || 0, p.site.planB.mode); return commit(p); }
     if (act === 'icp') { const r = icp(p); return commit(p, r && r.ok ? `정밀 맞춤 — ${fmt(r.move, 2)}m 이동, ${fmt(r.rot, 2)}° 회전 · 경계선 차이 ${fmt(r.after, 2)}m` : '더 맞출 곳이 없습니다(이미 가장 가깝거나 지적 경계 없음).'); }
@@ -549,6 +576,16 @@ AP.SiteGeo = (() => {
   document.addEventListener('change', async (e) => {
     const t = e.target;
     if (!ctx) return;
+    if (t.dataset.sgZp) {
+      const [id, i, k] = t.dataset.sgZp.split(':'), p = cur(), x = list(p).find((q) => q.id === id);
+      if (!x || !x.zoneParts || !x.zoneParts[+i]) return;
+      x.zoneParts[+i][k] = k === 'area' ? (t.value === '' ? '' : +t.value) : t.value;
+      x.zoneParts[+i].auto = false; x.zoneSrc = 'manual';
+      if (k === 'area' && x.zoneParts.length === 2 && num(x.area)) { const o = x.zoneParts[1 - +i]; if (o.auto !== false || o.area === '' || o.area == null) o.area = Math.round((num(x.area) - (+t.value || 0)) * 100) / 100; }
+      if (k === 'zone') delete x.zoneRings; // 도형과 지역이 달라짐
+      x.zone = x.zoneParts.slice().sort((a, b) => (+b.area || 0) - (+a.area || 0))[0].zone;
+      return commit(p);
+    }
     if (t.dataset.sgP) {
       const p = cur(), x = list(p).find((q) => q.id === t.dataset.sgP);
       if (!x) return;
