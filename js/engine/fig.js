@@ -57,7 +57,8 @@ AP.Fig = (() => {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blobOrText instanceof Blob ? blobOrText : new Blob([blobOrText], { type }));
     a.download = name.replace(/[\\/:*?"<>|]/g, '_');
-    a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+    a.style.display = 'none'; document.body.appendChild(a); // 문서에 붙여야 파일 이름이 지켜지는 브라우저가 있음
+    a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
   }
   const standalone = (svg) => (/xmlns=/.test(svg) ? svg : svg.replace(/<svg /, '<svg xmlns="http://www.w3.org/2000/svg" '));
 
