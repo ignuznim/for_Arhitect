@@ -1018,3 +1018,46 @@ main { min-width: 0; }
 .pg-two > * { min-width: 0; overflow-x: auto; }
 .sg-tbl td input[type=checkbox] { width: 15px; height: 15px; }
 .sg-tbl td select { min-width: 132px; }
+
+/* ── 모바일·태블릿 (900px 이하) ───────────────────────── */
+@media (max-width: 900px) {
+  /* 상단 요약줄: 칸을 줄이지 말고 옆으로 밀어서 보기 */
+  .ctx > div { flex: none; }
+  .ctx > div.wide { max-width: 72vw; }
+  /* 한 줄 배치(입력칸 + 버튼)는 줄바꿈, 넓은 칸은 한 줄 전체 */
+  .row { flex-wrap: wrap; }
+  .row > .grow, .row > .fld.grow { flex: 1 1 100%; min-width: 0; }
+  .card > .row:first-child h2.grow, .card > .row:first-child h3.grow { flex-basis: 100%; }
+  .card { padding: 14px 14px 16px; border-radius: 10px; }
+  /* 공정표: 막대가 보이도록 최소 폭을 두고 가로 스크롤 */
+  .gantt { overflow-x: auto; }
+  .gantt .g-row { min-width: 680px; grid-template-columns: 170px 60px 1fr; }
+  .gantt.editable .g-row { min-width: 720px; grid-template-columns: 170px 56px 56px 1fr; }
+  .gantt .g-date { display: none; }
+  /* 이전·다음 단계: 세로로 쌓고 글자 줄바꿈 */
+  .stepnav { flex-direction: column-reverse; }
+  .stepnav button { width: 100%; white-space: normal; text-align: left; }
+  .stepnav button.next { align-items: flex-start; }
+  .stepnav > span { display: none; }
+  /* 설계 화면 2단 배치의 칸이 화면보다 넓어지지 않게 */
+  .pk > *, .pg > *, .pg-two > * { min-width: 0; }
+  .pg-budget { grid-template-columns: 1fr 1fr; }
+  .tbl-scroll, .dupa-scroll { -webkit-overflow-scrolling: touch; }
+  .rv-kpi .stat { min-width: 44%; border-right: 0; }
+  .subtabs button { padding: 8px 12px 9px; }
+  .home-search input { font-size: 16px; }
+}
+@media (max-width: 400px) {
+  .pg-budget { grid-template-columns: 1fr; }
+  .page-title h1 { font-size: 15px; }
+}
+@media (max-width: 900px) {
+  .tabs button { border-radius: 0; margin: 0; }
+  .tabs button.on { background: none; color: var(--accent-ink); box-shadow: inset 0 -2px 0 var(--accent); }
+}
+@media (max-width: 900px) {
+  .tabs button, .tabs button.on { border-bottom: 0; }
+}
+@media (hover: none) {
+  .tabs button:hover { background: none; }
+}

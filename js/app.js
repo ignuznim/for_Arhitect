@@ -172,6 +172,9 @@
     if (MODS[state.tab] && AP[MODS[state.tab]]) AP[MODS[state.tab]].mount($('#modroot'), p, modCtx);
     document.body.classList.toggle('report-mode', state.tab === 'report');
     document.body.classList.toggle('tab-wide', state.tab === 'studio');
+    // 모바일(가로 메뉴): 선택한 메뉴가 보이도록 메뉴 줄만 가로로 이동 — 첫 화면에서 메뉴가 다시 보인 뒤에 계산
+    const tabs = $('#tabs'), on = tabs.querySelector('button.on');
+    if (on && tabs.scrollWidth > tabs.clientWidth) tabs.scrollLeft = on.offsetLeft - tabs.offsetLeft - (tabs.clientWidth - on.offsetWidth) / 2;
   }
 
   /* 첫 화면: 주소 검색창 하나. 대지를 고르면 바로 02 법규 · 규모 검토로 */
