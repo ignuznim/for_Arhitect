@@ -1092,3 +1092,9 @@ input.w8 { width: 8em; }
 .sp-fltabs button.on { background: var(--accent-bg); border-color: var(--accent); color: var(--accent); font-weight: 600; }
 .sp-fltbl tbody tr[data-sp-fl] { cursor: pointer; }
 .sp-fltbl tbody tr[data-sp-fl]:hover { background: var(--accent-bg); }
+.sp-dtbl input, .sp-dtbl select { padding: 3px 5px; font-size: 12.5px; }
+.sp-dtbl input.chg { background: #fff7e0; border-color: #e5b44b; }
+input.w4 { width: 4.5em; } input.w6 { width: 6.5em; }
+.sp-design .stats { display: flex; flex-wrap: wrap; gap: 8px 0; margin: 6px 0 8px; }
+.sp-design .stat small { display: block; margin-left: 0; }
+.stat.ok b { color: var(--ok, #15803d); }

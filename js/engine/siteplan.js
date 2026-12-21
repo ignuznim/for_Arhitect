@@ -485,6 +485,7 @@ AP.SitePlan = (() => {
     for (const x of cs) out.set(x.iu + ':' + x.iv, D[(x.iv - b + 1) * W + (x.iu - a + 1)]);
     return out;
   }
+  const evN = (r) => (r.dongs ? r.cores.reduce((a, c) => a + (c.ev || 0), 0) : r.spec.evTot); // 승강기 합계(아파트는 계단실마다)
   const useShort = (u, r) => (u === 'pilotis' ? '필로티(주차)' : u === 'n2' ? '근린생활' : r.sc.kind === 'offi' ? '오피스텔' : u === 'apt' ? '아파트' : u === 'mh' ? r.type : u === 'off' ? '업무' : ((AP.useByCode(u) || {}).name || u));
   const corrA = (sc, a) => (sc.housing ? 0 : sc.kind === 'offi' ? 1.8 * a / (2 * 7 + 1.8) : sc.id === 'off' ? a * 0.06 : a * 0.04);
 
@@ -728,7 +729,7 @@ AP.SitePlan = (() => {
   function sigOf(p) {
     const s = p.site, g = settings(p);
     return JSON.stringify([s.siteArea, s.zone, s.zones, s.flags, s.heightLimit, s.dupaBcr, s.dupaFar, s.dupaHeight, s.region, s.planB, (s.parcels || []).map((x) => [x.pnu, x.on, x.ring && x.ring.length]),
-      p.plan.bcr, p.plan.far, p.law, g.bsmt, g.maxB, g.roads, g.opt, g.parapet, g.noSun, p.pk && p.pk.opt]);
+      p.plan.bcr, p.plan.far, p.law, g.bsmt, g.maxB, g.roads, g.opt, g.parapet, g.noSun, p.pk && p.pk.opt && Object.assign({}, p.pk.opt, { floors: "" })]);
   }
   function compute(p) {
     const k = sigOf(p);
@@ -782,6 +783,13 @@ AP.SitePlan = (() => {
     if (p.prog) { delete p.prog.items; delete p.prog.plate; }
   }
 
+  /* 설계안을 고치면 계획값(02 법규 검토·주차)도 같이 — 이미 적용한 안일 때만 */
+  function syncDesign(p, R, r) {
+    const g = settings(p);
+    if (!g.applied || g.applied.id !== r.id) return;
+    const d = AP.SPDesign.result(p, R, r, { parkReq });
+    apply(p, d || r);
+  }
   /* ── 그림 ─────────────────────────────────────── */
   const SHADE = (n, max) => { const t = max > 1 ? (n - 1) / (max - 1) : 1; const l = Math.round(92 - t * 42); return `hsl(214 55% ${l}%)`; };
   function svg(Bs, r, opt = {}) {
@@ -910,7 +918,7 @@ AP.SitePlan = (() => {
       ['높이', `${fmt(r.height, 2)} m`, Bs.hLimit ? `제한 ${fmt(Bs.hLimit, 1)} m` : ''],
       ['구조', '철근콘크리트조', '가정'],
       ...(r.units ? [[r.sc.kind === 'offi' ? '호실 수' : '세대수', `${r.units} ${r.sc.kind === 'offi' ? '실' : '세대'}`, `전용 ${fmt(r.unit, 1)}㎡형 · 전용 합계 ${fmt(r.excl, 1)}㎡`]] : []),
-      ['코어', `${r.spec.typeName} ${r.cores.filter((c) => c.stair).length}개소 · 승강기 ${r.spec.evTot}대`, r.spec.emerg ? `비상용 ${r.spec.emerg}대 겸용` : ''],
+      ['코어', `${r.spec.typeName} ${r.cores.filter((c) => c.stair).length}개소 · 승강기 ${evN(r)}대`, r.spec.emerg ? `비상용 ${r.spec.emerg}대 겸용` : ''],
       ['주차대수', `법정 ${pk.req ?? r.parkReq.total} 대 / 계획 ${r.parkPlan ?? '-'} 대`, pk.floorsB ? `지하 ${pk.floorsB}층 × 층당 ${pk.perB}대${pk.ground ? ` + 지상 ${pk.ground}대` : ''}` : pk.ground ? `지상 ${pk.ground}대` : ''],
       ['조경면적', `법정 ${fmt(r.landscape.req, 2)} ㎡ 이상`, `건물 밖 땅 ${fmt(r.landscape.open, 2)} ㎡`],
       ...(r.openSpace ? [['공개공지', `${fmt(r.openSpace, 2)} ㎡ 이상`, '건축법 제43조']] : []),
@@ -927,11 +935,134 @@ AP.SitePlan = (() => {
       .map((row) => row.map(q).join(',')).join('\r\n');
   }
 
+  /* 엑셀(xlsx) — 개요가 층별면적·주차·법규검토 시트를 수식으로 참조 */
+  function book(p, R, r, r0) {
+    const Bs = R.Bs, g = settings(p), XR = AP.XLSX.ref;
+    const H = (...a) => a.map((v) => ({ v, s: 'h' }));
+    const N2 = (v) => ({ v: round(+v || 0), s: 'n' }), I0 = (v) => ({ v: Math.round(+v || 0), s: 'i' });
+    const FL = '\'층별면적\'!', PK = '\'주차\'!';
+    // 층별면적
+    const B = r.floorsB || 0, bA = B ? r.gfaBelow / B : 0;
+    const fl = [H('층', '용도', '바닥면적(㎡)', '용적률 산입(㎡)', '코어(㎡)', '세대·호실', '전용 합계(㎡)', '층고(m)', '높이(m)')];
+    for (let i = B; i >= 1; i--) fl.push([`B${i}`, '주차장·기계실', N2(bA), N2(0), '', '', '', N2(3.6), '']);
+    const r1 = fl.length; // 1층 행(0부터)
+    let top = 0;
+    r.floors.forEach((f, i) => {
+      top += f.fh;
+      const row = fl.length;
+      fl.push([`${f.k}F`, f.uLabel || useShort(f.use, r), N2(f.area), N2(f.gfa ?? f.area), N2(f.core), f.units ? I0(f.units) : '', f.excl ? N2(f.excl) : '', N2(f.fh),
+        { f: i ? `${XR(row - 1, 8)}+${XR(row, 7)}` : `${XR(row, 7)}`, v: round(top), s: 'n' }]);
+    });
+    const last = fl.length - 1, tot = fl.length;
+    const S = (c) => `SUM(${XR(1, c)}:${XR(last, c)})`;
+    const sum = (c) => fl.slice(1).reduce((a, row) => a + (row[c] && typeof row[c] === 'object' ? +row[c].v || 0 : 0), 0);
+    fl.push([{ v: '합계', s: 'b' }, '', { f: S(2), v: round(sum(2)), s: 'bn' }, { f: S(3), v: round(sum(3)), s: 'bn' }, { f: S(4), v: round(sum(4)), s: 'bn' }, { f: S(5), v: sum(5), s: 'bn' }, { f: S(6), v: round(sum(6)), s: 'bn' }, '', { f: `MAX(${XR(r1, 8)}:${XR(last, 8)})`, v: round(top), s: 'bn' }]);
+    fl.push([]);
+    fl.push([{ v: '지상', s: 'b' }, '', { f: `SUM(${XR(r1, 2)}:${XR(last, 2)})`, v: round(r.floors.reduce((a, f) => a + f.area, 0)), s: 'n' }]);
+    fl.push([{ v: '지하', s: 'b' }, '', { f: B ? `SUM(${XR(1, 2)}:${XR(r1 - 1, 2)})` : '0', v: round(r.gfaBelow || 0), s: 'n' }]);
+    const rowAbove = tot + 2, rowBelow = tot + 3;
+    // 용도별면적
+    const uses = [...new Set(fl.slice(1, last + 1).map((x) => x[1]))];
+    const ua = [H('용도', '바닥면적(㎡)', '용적률 산입(㎡)', '세대·호실')];
+    for (const u of uses) {
+      const rr = ua.length, rows = fl.slice(1, last + 1).filter((x) => x[1] === u);
+      const sv = (c) => rows.reduce((a, x) => a + (x[c] && typeof x[c] === 'object' ? +x[c].v || 0 : 0), 0);
+      ua.push([u, { f: `SUMIF(${FL}$B$2:$B$${last + 1},A${rr + 1},${FL}$C$2:$C$${last + 1})`, v: round(sv(2)), s: 'n' }, { f: `SUMIF(${FL}$B$2:$B$${last + 1},A${rr + 1},${FL}$D$2:$D$${last + 1})`, v: round(sv(3)), s: 'n' }, { f: `SUMIF(${FL}$B$2:$B$${last + 1},A${rr + 1},${FL}$F$2:$F$${last + 1})`, v: sv(5), s: 'i' }]);
+    }
+    ua.push([{ v: '합계', s: 'b' }, { f: `SUM(B2:B${ua.length})`, v: round(sum(2)), s: 'bn' }, { f: `SUM(C2:C${ua.length})`, v: round(sum(3)), s: 'bn' }, { f: `SUM(D2:D${ua.length})`, v: sum(5), s: 'bn' }]);
+    // 세대타입
+    const ty = [H('타입', '전용면적(㎡)', '세대·호실 수', '전용 합계(㎡)')];
+    if (r.units) {
+      const list = r.byType && !r.edited ? Object.entries(r.byType).map(([n, c]) => [n, ((r.types || []).find((t) => t.name === n) || {}).excl || parseFloat(n), c]) : [[`${fmt(r.unit, 1)}㎡`, round(r.unit), r.units]];
+      for (const [n, e, c] of list) { const rr = ty.length + 1; ty.push([n, N2(e), I0(c), { f: `B${rr}*C${rr}`, v: round(e * c), s: 'n' }]); }
+      ty.push([{ v: '합계', s: 'b' }, '', { f: `SUM(C2:C${ty.length})`, v: r.units, s: 'bn' }, { f: `SUM(D2:D${ty.length})`, v: round(list.reduce((a, [, e, c]) => a + e * c, 0)), s: 'bn' }]);
+    }
+    // 주차
+    const pk = r.pk || {}, req = r.parkReq.total || 0;
+    const pr = [H('법정 주차 항목', '산정 기준', '대수')];
+    for (const it of r.parkReq.items || []) pr.push([it.name, it.unit, N2(it.count)]);
+    const legalRow = pr.length;
+    pr.push([{ v: '법정 대수', s: 'b' }, '주차장법·조례(02 법규 검토 산정값)', { v: req, s: 'bn' }]);
+    pr.push([]);
+    const p0 = pr.length;
+    pr.push(H('계획', '값', ''));
+    pr.push(['지하 주차 층수', I0(B)]);
+    pr.push(['지하 층당 자주식(대)', I0(pk.perB || 0)]);
+    pr.push(['기계실 등 제외(대)', I0(pk.lost || 0)]);
+    pr.push(['기계식 2단 승강식(대)', I0(pk.mech || 0)]);
+    pr.push(['지상(필로티 등)(대)', I0(pk.ground || 0)]);
+    const planRow = pr.length;
+    pr.push([{ v: '계획 대수', s: 'b' }, { f: `B${p0 + 2}*B${p0 + 3}-B${p0 + 4}+B${p0 + 5}+B${p0 + 6}`, v: r.parkPlan || 0, s: 'bn' }, { f: `IF(B${planRow + 1}>=C${legalRow + 1},"충족","부족 "&(C${legalRow + 1}-B${planRow + 1})&"대")`, v: (r.parkPlan || 0) >= req ? '충족' : `부족 ${req - (r.parkPlan || 0)}대` }]);
+    pr.push([]);
+    const TR = AP.Law.value(p, 'parking.types') || {};
+    const t = pk.types || {};
+    pr.push(H('구획 종류', '계획(대)', '기준(대)', '판정', '근거'));
+    const tyRow = (n, a, f, v, w) => { const rr = pr.length + 1; pr.push([n, I0(a), f ? { f, v, s: 'i' } : '-', f ? { f: `IF(B${rr}>=C${rr},"충족","부족")`, v: a >= v ? '충족' : '부족' } : '', w]); };
+    const L = `C${legalRow + 1}`;
+    tyRow('확장형(가족배려 포함)', (t.ext || 0) + (t.fam || 0), `IF(${L}>=${TR.extFrom || 50},ROUNDUP(${L}*${(TR.ext || 30) / 100},0),0)`, req >= (TR.extFrom || 50) ? Math.ceil(req * (TR.ext || 30) / 100) : 0, '주차장법 시행규칙 제3조');
+    tyRow('장애인', t.dis || 0, `IF(${L}>=${TR.disFrom || 10},MAX(1,ROUNDUP(${L}*${(TR.dis || 3) / 100},0)),0)`, req >= (TR.disFrom || 10) ? Math.max(1, Math.ceil(req * (TR.dis || 3) / 100)) : 0, '장애인등편의법 시행령 별표2·조례');
+    tyRow('전기차', t.ev || 0, `IF(${L}>=${TR.evFrom || 50},ROUNDUP(${L}*${(TR.ev || 5) / 100},0),0)`, req >= (TR.evFrom || 50) ? Math.ceil(req * (TR.ev || 5) / 100) : 0, '친환경자동차법 시행령');
+    tyRow('가족배려', t.fam || 0, `IF(${L}>=${TR.familyFrom || 30},ROUNDUP(${L}*${(TR.family || 10) / 100},0),0)`, req >= (TR.familyFrom || 30) ? Math.ceil(req * (TR.family || 10) / 100) : 0, '서울시 주차장 조례');
+    tyRow('경형', t.light || 0, null, 0, '권장(조례 확인)');
+    tyRow('일반형', t.std || 0, null, 0, '');
+    // 법규검토
+    const lw = [H('적용 법규 · 가정')];
+    for (const l of r.laws) lw.push([l]);
+    for (const n of r.notes) lw.push([{ v: n, s: 'm' }]);
+    lw.push([]);
+    const fr0 = lw.length;
+    lw.push(H('층', '피난 보행거리(m)', '한도(m)', '판정', '방화구획 최대(㎡)', '구획 한도(㎡)', '판정', '직통계단', '필요', '판정'));
+    for (const x of (r0.floorReview || [])) {
+      const c = x.check; if (!c) continue;
+      const rr = lw.length + 1;
+      lw.push([x.g.label, N2(c.walk), I0(c.walkLim), { f: `IF(B${rr}<=C${rr},"적합","초과")`, v: c.walkOK ? '적합' : '초과' }, N2(c.compMax), I0(c.compLim), { f: `IF(E${rr}<=F${rr},"적합","초과")`, v: c.compOK ? '적합' : '초과' }, I0(c.stairs), I0(c.stairsReq), { f: `IF(H${rr}>=I${rr},"적합","부족")`, v: c.stairs >= c.stairsReq ? '적합' : '부족' }]);
+    }
+    if (lw.length === fr0 + 1) lw.push([{ v: '층별 검토 없음', s: 'm' }]);
+    for (const x of (r.dIssues || []).concat(r.issues || [])) lw.push([{ v: '⚠ ' + x, s: 'b' }]);
+    // 건축개요
+    const s = p.site, d = Bs.d;
+    const zoneTxt = (d.parts || []).length > 1 ? d.parts.map((z) => `${z.name} ${fmt(z.area, 2)}㎡`).join(', ') : Bs.rv.zone ? Bs.rv.zone.name : '-';
+    const ov = [[{ v: `건축개요 — ${p.name}`, s: 'b' }], [{ v: `${r.edited ? '설계안(편집값)' : '자동 배치안'} · ${r.name} · 법규 기준일 ${AP.Law.baseDate(p)}`, s: 'm' }], H('구분', '계획', '허용·기준', '판정', '비고')];
+    const at = {};
+    const add = (key, label, v, lim, judge, note) => { at[key] = ov.length + 1; ov.push([{ v: label, s: 'b' }, v, lim == null ? '' : lim, judge || '', note || '']); };
+    add('loc', '대지위치', [s.address, s.jibun && s.jibun !== s.address ? `(${s.jibun})` : ''].filter(Boolean).join(' ') || '-');
+    add('zone', '지역 · 지구', zoneTxt, null, '', (d.parts || []).length > 1 ? `국토계획법 제84조 — ${d.mode === 'avg' ? '면적 가중평균' : '부분별 적용 합계'}` : '');
+    add('site', '대지면적(㎡)', N2(Bs.siteOff));
+    add('eff', '산정 대지면적(㎡)', N2(Bs.siteEff), null, '', Bs.backArea > 0.01 ? `건축선 후퇴 ${fmt(Bs.backArea, 2)}㎡ 제외` : '');
+    add('ba', '건축면적(㎡)', N2(r.ba), N2(Bs.maxBA), '', '이 칸을 고치면 건폐율이 바뀝니다');
+    add('bcr', '건폐율(%)', { f: `B${at.ba}/B${at.eff}*100`, v: round(r.bcr), s: 'p' }, { v: round(Bs.kB * 100), s: 'p' }, { f: `IF(B${at.ba}<=C${at.ba}+0.005,"적합","초과")`, v: r.ba <= Bs.maxBA + 0.005 ? '적합' : '초과' });
+    add('gfaT', '연면적 합계(㎡)', { f: `${FL}C${tot + 1}`, v: round(r.gfaTotal), s: 'n' }, null, '', '');
+    add('above', ' 지상(㎡)', { f: `${FL}C${rowAbove + 1}`, v: round(r.floors.reduce((a, f) => a + f.area, 0)), s: 'n' });
+    add('below', ' 지하(㎡)', { f: `${FL}C${rowBelow + 1}`, v: round(r.gfaBelow || 0), s: 'n' });
+    add('gfa', '용적률 산정 연면적(㎡)', { f: `${FL}D${tot + 1}`, v: round(r.gfa), s: 'n' }, N2(Bs.maxGfa), { f: `IF(B${ov.length + 1}<=C${ov.length + 1}+0.005,"적합","초과")`, v: r.gfa <= Bs.maxGfa + 0.005 ? '적합' : '초과' });
+    add('far', '용적률(%)', { f: `B${at.gfa}/B${at.eff}*100`, v: round(r.far), s: 'p' }, { v: round(Bs.kF * 100), s: 'p' }, '', { f: `"여유 "&TEXT(C${at.gfa}-B${at.gfa},"#,##0.00")&"㎡"`, v: `여유 ${(Bs.maxGfa - r.gfa).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}㎡` });
+    add('nb', '지하 층수', { f: `${PK}B${p0 + 2}`, v: B, s: 'i' });
+    add('na', '지상 층수', { f: `COUNTA(${FL}A${r1 + 1}:A${last + 1})`, v: r.floors.length, s: 'i' }, Bs.rv.zone && Bs.rv.zone.code === 'R1G' ? 4 : '', '');
+    add('h', '높이(m)', { f: `${FL}I${tot + 1}+${+g.parapet || 0}`, v: round(r.height), s: 'n' }, Bs.hLimit ? N2(Bs.hLimit) : '', Bs.hLimit ? { f: `IF(B${ov.length + 1}<=C${ov.length + 1},"적합","초과")`, v: r.height <= Bs.hLimit ? '적합' : '초과' } : '', Bs.sl ? '정북 일조 사선은 배치·단면에서 검토' : '');
+    add('st', '구조', '철근콘크리트조', null, '', '가정');
+    if (r.units) { add('u', r.sc.kind === 'offi' ? '호실 수' : '세대수', { f: `${FL}F${tot + 1}`, v: r.units, s: 'i' }); add('ex', '전용면적 합계(㎡)', { f: `${FL}G${tot + 1}`, v: round(r.excl), s: 'n' }); }
+    add('core', '코어', `${r.spec.typeName} ${r.cores.filter((c) => c.stair).length}개소 · 승강기 ${evN(r)}대`, null, '', r.spec.emerg ? `비상용 ${r.spec.emerg}대 겸용` : '');
+    add('pl', '법정 주차(대)', { f: `${PK}C${legalRow + 1}`, v: req, s: 'i' });
+    add('pp', '계획 주차(대)', { f: `${PK}B${planRow + 1}`, v: r.parkPlan || 0, s: 'i' }, { f: `B${at.pl}`, v: req, s: 'i' }, { f: `IF(B${ov.length + 1}>=C${ov.length + 1},"충족","부족")`, v: (r.parkPlan || 0) >= req ? '충족' : '부족' });
+    add('ls', '조경면적(㎡)', N2(r.landscape.req), null, '', `건물 밖 땅 ${fmt(r.landscape.open, 2)}㎡`);
+    if (r.openSpace) add('os', '공개공지(㎡)', N2(r.openSpace), null, '', '건축법 제43조');
+    const sheets = [
+      { name: '건축개요', cols: [22, 34, 16, 10, 40], rows: ov },
+      { name: '층별면적', cols: [8, 18, 14, 14, 11, 11, 13, 9, 10], rows: fl, freeze: 1 },
+      { name: '용도별면적', cols: [22, 14, 14, 12], rows: ua },
+      ...(r.units ? [{ name: '세대타입', cols: [14, 13, 13, 14], rows: ty }] : []),
+      { name: '주차', cols: [24, 46, 12, 10, 30], rows: pr },
+      { name: '법규검토', cols: [70, 14, 10, 8, 16, 14, 8, 10, 8, 8], rows: lw },
+    ];
+    return AP.XLSX.build(sheets);
+  }
+
   /* ── 화면 ─────────────────────────────────────── */
   function html(p) {
     const g = settings(p), R = compute(p);
     if (R.err) return `<section class="card"><p class="warn-line">${esc(R.err)}</p><button data-sp-go="site">01 대지 정보로</button></section>`;
     const Bs = R.Bs, r = selected(p, R), d = Bs.d;
+    const dz = r ? AP.SPDesign.result(p, R, r, { parkReq }) : null, rr = dz || r; // 편집 중인 설계안
     const ap = g.applied;
     const edgeRows = Bs.E.map((e) => {
       const rd = Bs.rd[e.i];
@@ -952,13 +1083,13 @@ AP.SitePlan = (() => {
         <td class="num">${fmt(x.gfa, 1)}<br><span class="small muted">${fmt(x.far, 2)}%</span></td>
         <td class="num">${x.floorsB ? `B${x.floorsB} / ` : ''}${x.N}F</td><td class="num">${fmt(x.height, 1)}m</td>
         <td class="num">${x.units ? `${x.units}${x.sc.kind === 'offi' ? '실' : '세대'}` : '-'}</td>
-        <td class="num">${x.cores.filter((c) => c.stair).length} / ${x.spec.evTot}</td>
+        <td class="num">${x.cores.filter((c) => c.stair).length} / ${evN(x)}</td>
         <td class="num">${x.parkReq.total}대</td>
         <td class="num">${fmt(x.gfaTotal, 0)}</td>
         <td>${x.issues.length ? `<span class="warn-dot" title="${esc(x.issues.join('\n'))}">⚠ ${x.issues.length}</span>` : '<span class="ok-dot">적합</span>'}</td></tr>`;
     }).join('');
-    const ov = r ? overview(p, R, r) : [];
-    const pk = r && r.pk || {};
+    const ov = rr ? overview(p, R, rr) : [];
+    const pk = rr && rr.pk || {};
     return `
     <div class="sp">
       ${Bs.approx ? '<p class="warn-line">지적 경계가 없어 대지면적과 같은 정사각형으로 계산했습니다. 01 대지 정보에서 필지를 조회하면 실제 경계로 계산합니다.</p>' : ''}
@@ -980,26 +1111,27 @@ AP.SitePlan = (() => {
           <div class="row gap wrap">
             <button data-sp="svg">배치도 SVG</button><button data-sp="png">PNG</button>
             <span class="grow"></span>
-            <button class="primary" data-sp="apply">이 안을 계획안으로 적용</button>
+            ${dz ? '' : '<button data-spd-act="start">이 안으로 설계 편집</button>'}
+            <button class="primary" data-sp="apply">${dz ? '설계안을 계획안으로 적용' : '이 안을 계획안으로 적용'}</button>
           </div>
           ${ap ? `<p class="small">적용됨: ${esc((byId(ap.id) || {}).name || ap.id)} · ${esc(ap.at)} — 02 법규 검토·06 주차·07 도면 개요가 이 값을 씁니다.</p>` : '<p class="small muted">적용하면 02 법규 검토의 계획 규모·용도·세대수와 주차 계획(코어·경사로 위치, 지하 층수)이 바뀝니다.</p>'}
         </section>
         <section class="card">
-          <h3>건축개요</h3>
+          <h3>건축개요 ${dz ? '<span class="chip">설계안(편집값)</span>' : '<span class="chip">자동안</span>'}</h3>
           <table class="tbl sp-ov"><tbody>${ov.map(([k, v, n]) => `<tr><th>${esc(k)}</th><td>${esc(v)}</td><td class="small muted">${esc(n)}</td></tr>`).join('')}</tbody></table>
-          <div class="row gap wrap"><button data-sp="csv">개요 엑셀(CSV)</button><button data-sp="print">개요 인쇄</button></div>
+          <div class="row gap wrap"><button class="primary" data-sp="xlsx">개요 엑셀(xlsx, 수식 연동)</button><button data-sp="csv">CSV</button><button data-sp="print">개요 인쇄</button></div>
           ${AP.fold('sp-floors', '층별 면적표', `<div class="tbl-scroll"><table class="tbl"><thead><tr><th>층</th><th>용도</th><th>바닥면적</th><th>용적률 산정</th><th>코어</th><th>복도</th><th>세대·호실</th><th>층고</th><th>높이</th></tr></thead><tbody>
-            ${r.floors.slice().reverse().map((f) => `<tr><td>${f.k}F${f.partial ? ' <span class="small muted">부분</span>' : ''}</td><td class="nw">${esc(useShort(f.use, r))}</td>
+            ${rr.floors.slice().reverse().map((f) => `<tr><td>${f.k}F${f.partial ? ' <span class="small muted">부분</span>' : ''}</td><td class="nw">${esc(f.uLabel || useShort(f.use, r))}</td>
               <td class="num">${fmt(f.area, 2)}</td><td class="num">${fmt(f.gfa, 2)}</td><td class="num">${fmt(f.core, 1)}</td><td class="num">${fmt(f.corr, 1)}</td><td class="num">${f.units ?? '-'}</td><td class="num">${fmt(f.fh, 2)}</td><td class="num">${fmt(f.top, 2)}</td></tr>`).join('')}
-            ${r.floorsB ? Array.from({ length: r.floorsB }, (_, i) => `<tr><td>B${i + 1}</td><td class="nw">주차·기계실</td><td class="num">${fmt(Math.abs(F.area(pk.Bm)), 2)}</td><td class="num">0</td><td></td><td></td><td></td><td class="num">3.6</td><td></td></tr>`).join('') : ''}
+            ${rr.floorsB ? Array.from({ length: rr.floorsB }, (_, i) => `<tr><td>B${i + 1}</td><td class="nw">주차·기계실</td><td class="num">${fmt(rr.gfaBelow / rr.floorsB, 2)}</td><td class="num">0</td><td></td><td></td><td></td><td class="num">3.6</td><td></td></tr>`).join('') : ''}
           </tbody></table></div>`, { open: true, sub: true })}
-          ${AP.fold('sp-core', `코어 · 피난 — ${esc(r.spec.typeName)} ${r.cores.filter((c) => c.stair).length}개소, 승강기 ${r.spec.evTot}대`, `
+          ${AP.fold('sp-core', `코어 · 피난 — ${esc(r.spec.typeName)} ${r.cores.filter((c) => c.stair).length}개소, 승강기 ${evN(r)}대`, `
             <table class="tbl"><tbody>${r.cores.map((c, i) => `<tr><th>${c.main ? `코어 ${i + 1}` : '둘째 계단'}</th><td class="num">${fmt(c.area, 1)}㎡</td><td class="small">${c.parts.map(([n, a]) => `${esc(n)} ${fmt(a, 1)}`).join(' · ')}${c.sep ? ` · 주 코어와 ${fmt(c.sep, 1)}m(필요 ${fmt(c.minSep, 1)}m)` : ''}</td></tr>`).join('')}</tbody></table>
             <ul class="small"><li>계단: ${esc(r.spec.typeName)} — ${r.N >= 5 ? `${r.N}층(5층 이상 피난계단, ${r.sc.housing ? '공동주택 16층' : '11층'} 이상 특별피난계단, 영 제35조)` : '5층 미만 직통계단(영 제34조)'}</li>
               <li>보행거리: 가장 먼 곳에서 계단까지 약 ${fmt(r.walk, 1)}m (한도 ${r.spec.walk}m, 주요구조부 내화구조 가정)</li>
-              <li>승강기: ${r.spec.evTot}대 — ${esc(r.spec.evWhy || '법정 의무 없음')}</li>
+              <li>승강기: ${evN(r)}대 — ${esc(r.spec.evWhy || '법정 의무 없음')}</li>
               ${r.notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul>`, { sub: true })}
-          ${AP.fold('sp-park', `주차 — 법정 ${pk.req ?? 0}대 · 계획 ${r.parkPlan ?? 0}대`, `
+          ${AP.fold('sp-park', `주차 — 법정 ${pk.req ?? 0}대 · 계획 ${rr.parkPlan ?? 0}대`, `
             <ul class="small">${(r.parkReq.items || []).map((it) => `<li>${esc(it.name)}: ${esc(it.unit)} → ${fmt(it.count, 2)}대</li>`).join('')}
               ${pk.floorsB ? `<li>지하층: 대지 경계에서 ${fmt(+g.bsmt || 0, 2)}m 들인 외곽 ${fmt(Math.abs(F.area(pk.Bm)), 1)}㎡ · 코어·경사로 빼고 층당 ${pk.perB}대 → 지하 ${pk.floorsB}층</li>` : ''}
               ${pk.mech ? `<li>기계식(2단 승강식) ${pk.mech}대 — 자주식 ${(r.parkPlan || 0) - pk.mech}대</li>` : ''}
@@ -1015,6 +1147,7 @@ AP.SitePlan = (() => {
           ${r.issues.length ? `<div class="warn-box">${r.issues.map((x) => `<p>⚠ ${esc(x)}</p>`).join('')}</div>` : ''}
         </section>
       </div>` : '<section class="card"><p class="warn-line">조건에 맞는 배치안이 없습니다. 아래 조건을 확인하세요.</p></section>'}
+      ${dz ? AP.SPDesign.html(p, R, r, dz) : ''}
       ${r ? planCard(Bs, r) : ''}
       <div class="sp-grid">
         <section class="card">
@@ -1137,41 +1270,54 @@ AP.SitePlan = (() => {
     if (go) return S.ctx.go(go.dataset.spGo);
     const ed = e.target.closest('[data-sp-edge]');
     if (ed) { const i = +ed.dataset.spEdge; g.roads.list[i].road = !g.roads.list[i].road; g.roads.guessed = false; S.ctx.save(p); return later(); }
+    const da = e.target.closest('[data-spd-act]');
+    if (da) {
+      const R = compute(p), r = selected(p, R);
+      if (r && AP.SPDesign.action(p, r, da.dataset.spdAct)) { syncDesign(p, R, r); S.ctx.save(p); draw(); }
+      return;
+    }
     const fl = e.target.closest('[data-sp-fl]');
     if (fl) { S.fl = fl.dataset.spFl; return draw(); }
     const sel = e.target.closest('[data-sp-sel]');
     if (sel && !e.target.closest('input')) { g.sel = sel.dataset.spSel; S.ctx.save(p); return draw(); }
     const b = e.target.closest('[data-sp]');
     if (!b) return;
-    const R = compute(p), r = selected(p, R);
-    if (!r) return;
+    const R = compute(p), r0 = selected(p, R);
+    if (!r0) return;
+    const r = AP.SPDesign.result(p, R, r0, { parkReq }) || r0;
     const nm = `${p.name}_배치계획_${r.sc.short}`;
     if (b.dataset.sp === 'svg') return F.save(nm + '.svg', svg(R.Bs, r), 'image/svg+xml');
     if (b.dataset.sp === 'png') { try { F.save(nm + '.png', await F.png(svg(R.Bs, r), 2400)); } catch (err) { S.ctx.toast(err.message); } return; }
     if (b.dataset.sp === 'fsvg' || b.dataset.sp === 'fpng') {
-      const key = planKey(r), sv = AP.SPFloor.svgOf(R.Bs, AP.SPFloor.model(R.Bs, r, key));
+      const key = planKey(r0), sv = AP.SPFloor.svgOf(R.Bs, AP.SPFloor.model(R.Bs, r0, key));
       const nm2 = `${nm}_${key === 'site' ? '배치도' : key}`;
       if (b.dataset.sp === 'fsvg') return F.save(nm2 + '.svg', sv, 'image/svg+xml');
       try { F.save(nm2 + '.png', await F.png(sv, 2400)); } catch (err) { S.ctx.toast(err.message); } return;
     }
-    if (b.dataset.sp === 'dxf') return F.save(nm + '_도면.dxf', AP.SPFloor.dxf(R.Bs, r, `${p.name} ${r.name}`), 'application/dxf');
+    if (b.dataset.sp === 'dxf') return F.save(nm + '_도면.dxf', AP.SPFloor.dxf(R.Bs, r0, `${p.name} ${r0.name}`), 'application/dxf');
     if (b.dataset.sp === 'dwg') {
       b.disabled = true; const t0 = b.textContent; b.textContent = 'DWG 만드는 중…';
-      try { const buf = await AP.SPFloor.dwg(R.Bs, r, `${p.name} ${r.name}`); F.save(nm + '_도면.dwg', new Blob([buf], { type: 'application/acad' })); }
+      try { const buf = await AP.SPFloor.dwg(R.Bs, r0, `${p.name} ${r0.name}`); F.save(nm + '_도면.dwg', new Blob([buf], { type: 'application/acad' })); }
       catch (err) { console.error(err); S.ctx.toast('DWG를 만들지 못했습니다 — DXF로 받아 주세요. (' + (err.message || err) + ')'); }
       finally { b.disabled = false; b.textContent = t0; }
       return;
     }
+    if (b.dataset.sp === 'xlsx') return F.save(`${p.name}_건축개요_${r.sc.short}.xlsx`, book(p, R, r, r0));
     if (b.dataset.sp === 'csv') return F.save(`${p.name}_건축개요.csv`, csv(p, R, r), 'text/csv;charset=utf-8');
     if (b.dataset.sp === 'print') return printOv(p, R, r);
     if (b.dataset.sp === 'apply') {
-      apply(p, r); S.ctx.save(p);
+      if (!g.design || g.design.id !== r0.id) g.design = AP.SPDesign.draft(r0);
+      apply(p, AP.SPDesign.result(p, R, r0, { parkReq }) || r0); S.ctx.save(p);
       S.ctx.toast(`${r.name} 안을 계획안으로 적용했습니다 — 지상 ${r.N}층 · 지하 ${r.floorsB || 0}층, 법정 주차 ${r.parkReq.total}대.`);
       return draw();
     }
   }
   function onChange(e) {
     const t = e.target, p = cur(), g = settings(p);
+    if (t.dataset.spd) {
+      if (AP.SPDesign.onInput(p, t)) { const R = compute(p), r = selected(p, R); if (r) syncDesign(p, R, r); S.ctx.save(p); draw(); }
+      return;
+    }
     if (t.dataset.spRoad != null) { g.roads.list[+t.dataset.spRoad].road = t.checked; g.roads.guessed = false; }
     else if (t.dataset.spRoadw != null) { g.roads.list[+t.dataset.spRoadw].w = t.value; g.roads.guessed = false; }
     else if (t.dataset.spF) g[t.dataset.spF] = t.type === 'checkbox' ? t.checked : t.value;
@@ -1186,5 +1332,5 @@ AP.SitePlan = (() => {
     if (S.key === sigOf(p) && S.res) draw(); else later();
   }
 
-  return { mount, compute, selected, apply, overview, csv, svg, section, localRing, SCHEMES, settings, _S: S, _t: { base, scheme, topFor, placeRect, coreSpec } };
+  return { mount, compute, selected, apply, overview, csv, book, svg, section, localRing, SCHEMES, settings, _S: S, _t: { base, scheme, topFor, placeRect, coreSpec } };
 })();
