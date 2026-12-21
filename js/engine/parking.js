@@ -15,6 +15,8 @@ AP.Parking = (() => {
     ext: { name: '확장형', w: 2.6, d: 5.2, fill: '#eef3f9' },
     dis: { name: '장애인', w: 3.3, d: 5.0, fill: '#dbe7f6' },
     ev:  { name: '전기차', w: 2.5, d: 5.0, fill: '#e3f1e0' },
+    light: { name: '경형', w: 2.0, d: 3.6, fill: '#fdf6e3' },
+    fam: { name: '가족배려', w: 2.6, d: 5.2, fill: '#fde8ef' },
   };
 
   function settings(p) {
@@ -22,7 +24,7 @@ AP.Parking = (() => {
     const k = p.pk;
     if (!k.src || k.src === 'rect') k.src = 'site'; // 사각형 입력은 없앰 → 대지 경계(지하)
     delete k.rect;
-    k.opt = Object.assign({ aisle: 6, ext: 30, dis: 3, ev: 5, floors: '', fh: 3.6, angle: 'auto' }, k.opt || {});
+    k.opt = Object.assign({ aisle: 6, ext: 30, dis: 3, ev: 5, light: 10, fam: 10, floors: '', fh: 3.6, angle: 'auto' }, k.opt || {});
     k.unit = k.unit || 'auto';
     return k;
   }
@@ -143,7 +145,10 @@ AP.Parking = (() => {
     const cen = (s) => [(s.rc[0] + s.rc[2]) / 2, (s.rc[1] + s.rc[3]) / 2];
     const E2 = r.E || [r.cross[0], r.cross[1]];
     const nd = total0 >= 10 ? Math.max(1, Math.ceil(total0 * (+o.dis || 0) / 100)) : 0;
-    const byDist = [...r.stalls].sort((a, b) => F.dist(cen(a), E2) - F.dist(cen(b), E2));
+    // 장애인·가족배려는 승강기(코어) 가까이, 없으면 진입부 가까이
+    const cores = (r.holes || []).map((h) => { const q = h.r; return [q.reduce((a, x) => a + x[0], 0) / q.length, q.reduce((a, x) => a + x[1], 0) / q.length]; });
+    const near = (s) => (cores.length ? Math.min(...cores.map((c) => F.dist(cen(s), c))) : F.dist(cen(s), E2));
+    const byDist = [...r.stalls].sort((a, b) => near(a) - near(b));
     let made = 0;
     for (const s of byDist) {
       if (made >= nd) break;
@@ -156,11 +161,19 @@ AP.Parking = (() => {
       nb.dead = true; made++;
     }
     r.stalls = r.stalls.filter((s) => !s.dead);
+    // 가족배려(임산부·영유아 동반, 서울시 조례 30면 이상 10%) — 확장형 우선, 코어 가까이
+    const nf = r.stalls.length >= (+o.famFrom || 30) ? Math.ceil(r.stalls.length * (+o.fam || 0) / 100) : 0;
+    let fm = 0;
+    for (const s of [...r.stalls].sort((a, b) => (a.type === 'ext' ? 0 : 1) - (b.type === 'ext' ? 0 : 1) || near(a) - near(b))) { if (fm >= nf) break; if (s.type === 'ext' || s.type === 'std') { s.type = 'fam'; fm++; } }
+    // 경형 — 진입부에서 먼 일반형
+    const nl = Math.floor(r.stalls.length * (+o.light || 0) / 100);
+    let lt = 0;
+    for (const s of [...r.stalls].sort((a, b) => F.dist(cen(b), E2) - F.dist(cen(a), E2))) { if (lt >= nl) break; if (s.type === 'std') { s.type = 'light'; lt++; } }
     const ne = Math.ceil(r.stalls.length * (+o.ev || 0) / 100);
     let ev = 0;
     for (const s of [...r.stalls].sort((a, b) => F.dist(cen(a), E2) - F.dist(cen(b), E2))) { if (ev >= ne) break; if (s.type === 'std') { s.type = 'ev'; ev++; } }
     r.n = r.stalls.length;
-    r.count = { std: 0, ext: 0, dis: 0, ev: 0 };
+    r.count = { std: 0, ext: 0, dis: 0, ev: 0, light: 0, fam: 0 };
     for (const s of r.stalls) r.count[s.type]++;
     // 번호: 줄 순서 → x 순서
     r.stalls.sort((a, b) => a.row.y[0] - b.row.y[0] || a.rc[0] - b.rc[0]).forEach((s, i) => { s.no = i + 1; });
@@ -255,7 +268,7 @@ AP.Parking = (() => {
         if (s.walk) b += poly(rectPts(s.walk), `fill="url(#pk-hatch)" stroke="#4a5058" stroke-width="${0.6 * u}"`);
         const c = T([(s.rc[0] + s.rc[2]) / 2, (s.rc[1] + s.rc[3]) / 2]);
         const fs = Math.min(1.1, (s.rc[2] - s.rc[0]) * 0.42);
-        if (opt.labels !== false) b += `<text x="${c[0].toFixed(2)}" y="${(-c[1] + fs * 0.35).toFixed(2)}" font-size="${fs}" text-anchor="middle" fill="${s.type === 'std' || s.type === 'ext' ? '#4a5058' : '#1f4e79'}" font-weight="${s.type === 'std' ? 400 : 700}">${s.type === 'dis' ? '♿' : s.type === 'ev' ? 'EV' : s.no}</text>`;
+        if (opt.labels !== false) b += `<text x="${c[0].toFixed(2)}" y="${(-c[1] + fs * 0.35).toFixed(2)}" font-size="${fs}" text-anchor="middle" fill="${s.type === 'std' || s.type === 'ext' ? '#4a5058' : '#1f4e79'}" font-weight="${s.type === 'std' ? 400 : 700}">${s.type === 'dis' ? '♿' : s.type === 'ev' ? 'EV' : s.type === 'light' ? '경' : s.type === 'fam' ? '배려' : s.no}</text>`;
       }
     }
     for (const h of G.holes) b += poly(h, `fill="url(#pk-hatch)" stroke="#23272d" stroke-width="${1.2 * u}"`);
@@ -273,7 +286,7 @@ AP.Parking = (() => {
   function dxfOut(p, G, r) {
     const T = (q) => { const w = r.back(q); return [w[0] / G.unit + G.off[0], w[1] / G.unit + G.off[1]]; };
     const pts = (rc) => [[rc[0], rc[1]], [rc[2], rc[1]], [rc[2], rc[3]], [rc[0], rc[3]]].map(T);
-    const L = { std: 'P-STALL', ext: 'P-STALL-EXT', dis: 'P-STALL-DIS', ev: 'P-STALL-EV' };
+    const L = { std: 'P-STALL', ext: 'P-STALL-EXT', dis: 'P-STALL-DIS', ev: 'P-STALL-EV', light: 'P-STALL-LIGHT', fam: 'P-STALL-FAM' };
     const ents = [];
     ents.push({ l: 'P-BNDY', closed: true, pts: G.B.map((q) => [q[0] / G.unit + G.off[0], q[1] / G.unit + G.off[1]]) });
     for (const a of r.aisles) ents.push({ l: 'P-AISLE', closed: true, pts: pts(a) });
@@ -282,9 +295,9 @@ AP.Parking = (() => {
       ents.push({ l: L[s.type], closed: true, pts: pts(s.rc) });
       if (s.walk) ents.push({ l: 'P-STALL-DIS', closed: true, pts: pts(s.walk) });
       const c = T([(s.rc[0] + s.rc[2]) / 2 - 0.4, (s.rc[1] + s.rc[3]) / 2]);
-      ents.push({ t: 'text', l: 'P-TEXT', x: c[0], y: c[1], h: 0.5 / G.unit, s: s.type === 'dis' ? 'H' : s.type === 'ev' ? 'EV' : String(s.no) });
+      ents.push({ t: 'text', l: 'P-TEXT', x: c[0], y: c[1], h: 0.5 / G.unit, s: s.type === 'dis' ? 'H' : s.type === 'ev' ? 'EV' : s.type === 'light' ? 'L' : s.type === 'fam' ? 'F' : String(s.no) });
     }
-    return AP.DXF.write([{ name: 'P-BNDY', color: 7 }, { name: 'P-AISLE', color: 8 }, { name: 'P-STALL', color: 3 }, { name: 'P-STALL-EXT', color: 4 }, { name: 'P-STALL-DIS', color: 5 }, { name: 'P-STALL-EV', color: 2 }, { name: 'P-TEXT', color: 7 }], ents);
+    return AP.DXF.write([{ name: 'P-BNDY', color: 7 }, { name: 'P-AISLE', color: 8 }, { name: 'P-STALL', color: 3 }, { name: 'P-STALL-EXT', color: 4 }, { name: 'P-STALL-DIS', color: 5 }, { name: 'P-STALL-EV', color: 2 }, { name: 'P-STALL-LIGHT', color: 40 }, { name: 'P-STALL-FAM', color: 210 }, { name: 'P-TEXT', color: 7 }], ents);
   }
 
   /* ── 화면 ─────────────────────────────────────── */
@@ -358,6 +371,8 @@ AP.Parking = (() => {
             <label class="fld"><span>확장형 비율</span><input type="number" step="1" data-pkf="opt.ext" value="${esc(o.ext)}"><em>%</em></label>
             <label class="fld"><span>장애인 비율</span><input type="number" step="0.5" data-pkf="opt.dis" value="${esc(o.dis)}"><em>%</em></label>
             <label class="fld"><span>전기차 비율</span><input type="number" step="1" data-pkf="opt.ev" value="${esc(o.ev)}"><em>%</em></label>
+            <label class="fld"><span>경형 비율</span><input type="number" step="1" data-pkf="opt.light" value="${esc(o.light)}"><em>%</em></label>
+            <label class="fld"><span>가족배려 비율</span><input type="number" step="1" data-pkf="opt.fam" value="${esc(o.fam)}"><em>%</em></label>
             ${true ? `<label class="fld"><span>주차층 수</span><input type="number" step="1" min="1" data-pkf="opt.floors" value="${esc(o.floors)}" placeholder="${needFl || 1}"><em>층</em></label>` : ''}
           </div>
           <p class="small muted">직각주차 기준(주차장법 시행규칙): 일반 2.5×5.0m, 확장형 2.6×5.2m, 장애인 3.3×5.0m, 차로 6.0m. 확장형 의무 비율·장애인·전기차 비율은 규모와 조례에 따라 다르니 확인하세요.</p>
@@ -372,7 +387,7 @@ AP.Parking = (() => {
             ${r ? `<div class="stat"><span>필요 주차층</span><b>${needFl || '-'}</b><small>층(이 평면 기준)</small></div>` : ''}
             ${r ? `<div class="stat"><span>대당 면적</span><b>${fmt(area / Math.max(1, per), 1)}</b><small>㎡/대 (통상 30~35)</small></div>` : ''}
           </div>
-          ${r ? `<p class="small">구획: 일반 ${r.count.std} · 확장형 ${r.count.ext}${per ? ` (${fmt(r.count.ext / per * 100, 0)}%)` : ''} · 장애인 ${r.count.dis} · 전기차 ${r.count.ev} · 방향 ${fmt(((r.th * 180 / Math.PI) % 180 + 180) % 180, 0)}°
+          ${r ? `<p class="small">구획: 일반 ${r.count.std} · 확장형 ${r.count.ext}${per ? ` (${fmt(r.count.ext / per * 100, 0)}%)` : ''} · 장애인 ${r.count.dis} · 전기차 ${r.count.ev} · 경형 ${r.count.light} · 가족배려 ${r.count.fam} · 방향 ${fmt(((r.th * 180 / Math.PI) % 180 + 180) % 180, 0)}°
             ${+o.floors !== 0 && fl > 0 ? ` · 램프(직선 17%) 약 ${fmt((+o.fh || 3.6) / 0.17, 1)}m 필요` : ''}</p>` : ''}
           ${msg ? `<p class="warn-line">${esc(msg)}</p>` : ''}
           <div class="pk-fig ${tool ? 'picking' : ''}">${figure || '<div class="pk-drop">평면을 여기로 끌어다 놓을 수 있습니다 (DXF · DWG · PNG · JPG)</div>'}</div>

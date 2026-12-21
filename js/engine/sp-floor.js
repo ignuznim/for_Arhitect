@@ -1,0 +1,509 @@
+/* 층별 평면 — 배치안(AP.SitePlan)에서 층 평면을 만들고 피난·방화구획을 검토
+ *  - 하나의 도면 모델 {ents, texts, check}을 화면(SVG)·DWG·DXF가 함께 씀
+ *  - 오피스텔·다세대: 판을 직사각형으로 나눠 중복도(1.8m)·편복도(1.2m)와 호실(전용 × 1.08)을 나눔(영 제48조)
+ *  - 아파트: 계단실형 모듈(코어 1 + 2세대), 세대별 대피공간(영 제46조 제4항)
+ *  - 근생: 가로 약 7m 점포 단위, 업무: 개방형
+ *  - 피난: 바닥 격자 최단 경로(AP.SPPlan.walk) — 가장 먼 곳에서 직통계단까지 경로를 그림(영 제34조)
+ *  - 방화구획: 층별 면적 한도(영 제46조, 스프링클러 3배)로 나누고, 호실 경계벽에 맞춤
+ */
+window.AP = window.AP || {};
+
+AP.SPFloor = (() => {
+  const F = AP.Fig, fmt = F.fmt, esc = F.esc;
+  const LAYERS = [
+    { name: 'A-SITE', color: 1 }, { name: 'A-LINE', color: 30 }, { name: 'A-ROAD', color: 8 }, { name: 'A-BSMT', color: 6 },
+    { name: 'A-BLDG', color: 7 }, { name: 'A-CORE', color: 8 }, { name: 'A-STAIR', color: 4 }, { name: 'A-ELEV', color: 6 },
+    { name: 'A-UNIT', color: 5 }, { name: 'A-CORR', color: 9 }, { name: 'A-REFUGE', color: 2 }, { name: 'A-FIRE', color: 1 }, { name: 'A-EVAC', color: 3 },
+    { name: 'A-PARK', color: 3 }, { name: 'A-PARK-AISLE', color: 8 }, { name: 'A-PARK-DIS', color: 5 }, { name: 'A-PARK-EV', color: 2 }, { name: 'A-RAMP', color: 6 },
+    { name: 'A-TEXT', color: 7 }, { name: 'A-TITLE', color: 7 },
+  ];
+  const R4 = (r) => [[r[0], r[1]], [r[2], r[1]], [r[2], r[3]], [r[0], r[3]]];
+  const C = new Map(); // 캐시: r → {k: model}
+
+  /* 모델 만들기 도우미(로컬 m → 세계 좌표) */
+  function mk(Bs) {
+    const M = { ents: [], texts: [] };
+    const W = (q) => Bs.toW(q[0], q[1]);
+    M.poly = (l, pts, closed = true, o = {}) => { M.ents.push(Object.assign({ l, closed, pts: pts.map(W) }, o)); };
+    M.polyW = (l, pts, closed = true, o = {}) => { M.ents.push(Object.assign({ l, closed, pts }, o)); };
+    M.rect = (l, r, o) => M.poly(l, R4(r), true, o);
+    M.line = (l, a, b, o) => M.poly(l, [a, b], false, o);
+    M.text = (l, q, s, h, o = {}) => { const w = W(q); M.texts.push(Object.assign({ t: 'text', l, x: w[0], y: w[1], h, s: String(s) }, o)); };
+    M.textW = (l, w, s, h, o = {}) => { M.texts.push(Object.assign({ t: 'text', l, x: w[0], y: w[1], h, s: String(s) }, o)); };
+    return M;
+  }
+
+  /* 층별 보행거리 한도(영 제34조 제1항): 내화 50m, 16층 이상 공동주택의 16층 이상 층 40m */
+  const walkLim = (Bs, r, k) => { const R = AP.Law.value(Bs.p, 'core.law') || { walk: 50, walkHousing16: 40 }; return r.sc.housing && k >= 16 ? R.walkHousing16 : R.walk; };
+  /* 코어 사각형(로컬 m) */
+  const coreRect = (c, st) => (c.mod ? c.mod.core : [c.r[0] * st, c.r[1] * st, c.r[2] * st, c.r[3] * st]);
+  const coreCells = (c, st) => (c.r ? c.r : [Math.floor(c.mod.core[0] / st + 1e-6), Math.floor(c.mod.core[1] / st + 1e-6), Math.ceil(c.mod.core[2] / st - 1e-6), Math.ceil(c.mod.core[3] / st - 1e-6)]);
+
+  /* 계단·승강기 기호 */
+  function drawCore(M, rc, c, spec) {
+    const [x0, y0, x1, y1] = rc, w = x1 - x0, h = y1 - y0;
+    M.rect('A-CORE', rc, { fill: '#e7e9ee' });
+    // 계단: 짧은 변 쪽에 폭 2.8m, 길이 sL
+    const along = h >= w ? 'v' : 'u';
+    const sw = Math.min(2.8, along === 'v' ? w : h), sl = Math.min(spec.sL || 6, along === 'v' ? h : w);
+    const S = along === 'v' ? [x0, y0, x0 + sw, y0 + sl] : [x0, y0, x0 + sl, y0 + sw];
+    M.rect('A-STAIR', S);
+    const land = 1.2;
+    if (along === 'v') {
+      const xm = S[0] + sw / 2;
+      M.line('A-STAIR', [xm, S[1] + land], [xm, S[3] - land]);
+      for (let y = S[1] + land; y <= S[3] - land + 1e-6; y += 0.26) M.line('A-STAIR', [S[0], y], [S[2], y]);
+    } else {
+      const ym = S[1] + sw / 2;
+      M.line('A-STAIR', [S[0] + land, ym], [S[2] - land, ym]);
+      for (let x = S[0] + land; x <= S[2] - land + 1e-6; x += 0.26) M.line('A-STAIR', [x, S[1]], [x, S[3]]);
+    }
+    // 승강기
+    const n = c.ev || 0, e = 2.3;
+    const ev = [];
+    for (let i = 0; i < n; i++) {
+      let r;
+      if (along === 'v') { const xx = S[2] + 0.2 + Math.floor(i / 2) * (e + 0.2), yy = y1 - e - 0.2 - (i % 2) * (e + 0.2); r = [xx, yy, xx + e, yy + e]; }
+      else { const yy = S[3] + 0.2 + Math.floor(i / 2) * (e + 0.2), xx = x1 - e - 0.2 - (i % 2) * (e + 0.2); r = [xx, yy, xx + e, yy + e]; }
+      if (r[0] < x0 - 1e-6 || r[2] > x1 + 1e-6 || r[1] < y0 - 1e-6 || r[3] > y1 + 1e-6) break;
+      ev.push(r);
+      M.rect('A-ELEV', r); M.line('A-ELEV', [r[0], r[1]], [r[2], r[3]]); M.line('A-ELEV', [r[0], r[3]], [r[2], r[1]]);
+    }
+    const tq = along === 'v' ? [S[0] + sw / 2, (S[1] + S[3]) / 2] : [(S[0] + S[2]) / 2, S[1] + sw / 2];
+    M.text('A-TEXT', tq, c.main === false ? '계단' : spec.stairs && spec.type === 'special' ? '특별피난' : spec.type === 'escape' ? '피난계단' : '직통계단', 0.4, { bg: '#fff', small: true });
+    return { stair: S, ev };
+  }
+
+  /* 칸 집합 안의 가장 큰 직사각형(최소 변 길이 조건) */
+  function maxRect(keys, minB) {
+    if (!keys.size) return null;
+    let U0 = Infinity, V0 = Infinity, U1 = -Infinity, V1 = -Infinity;
+    for (const k of keys) { const [u, v] = k.split(':').map(Number); U0 = Math.min(U0, u); V0 = Math.min(V0, v); U1 = Math.max(U1, u); V1 = Math.max(V1, v); }
+    const w = U1 - U0 + 1, H = new Int32Array(w);
+    let best = null, bestA = 0;
+    for (let v = V0; v <= V1; v++) {
+      for (let i = 0; i < w; i++) H[i] = keys.has((U0 + i) + ':' + v) ? H[i] + 1 : 0;
+      const st = [];
+      for (let i = 0; i <= w; i++) {
+        const hh = i < w ? H[i] : 0;
+        let start = i;
+        while (st.length && st[st.length - 1][1] >= hh) {
+          const [s, sh] = st.pop();
+          const wd = i - s, a = wd * sh;
+          if (a > bestA && wd >= minB && sh >= minB) { bestA = a; best = [U0 + s, v - sh + 1, U0 + i, v + 1]; }
+          start = s;
+        }
+        st.push([start, hh]);
+      }
+    }
+    return best;
+  }
+
+  /* 직사각형(로컬 m)을 복도 + 호실로 나눔 */
+  function subdivide(rc, o, northIsHighV) {
+    const [a0, b0, a1, b1] = rc, Lu = a1 - a0, Lv = b1 - b0;
+    const alongU = Lu >= Lv, len = alongU ? Lu : Lv, dep = alongU ? Lv : Lu;
+    const out = { units: [], corr: null, kind: '', parts: [] };
+    const A = o.A, td = o.depth;
+    // 복도 방향 좌표 → 직사각형
+    const R = (s0, s1, d0, d1) => (alongU ? [a0 + s0, b0 + d0, a0 + s1, b0 + d1] : [a0 + d0, b0 + s0, a0 + d1, b0 + s1]);
+    let rows = [];
+    if (dep >= 2 * td * 0.72 + 1.8) { const sd = (dep - 1.8) / 2; rows = [[0, sd], [sd + 1.8, dep]]; out.corr = R(0, len, sd, sd + 1.8); out.kind = '중복도 1.8m'; }
+    else if (dep >= td * 0.6 + 1.2) {
+      // 편복도는 북쪽(남향 호실)
+      const nHigh = alongU ? northIsHighV : false;
+      if (nHigh) { rows = [[0, dep - 1.2]]; out.corr = R(0, len, dep - 1.2, dep); } else { rows = [[1.2, dep]]; out.corr = R(0, len, 0, 1.2); }
+      out.kind = '편복도 1.2m';
+    } else { rows = [[0, dep]]; out.kind = '복도 없음(코어 홀 접근)'; }
+    for (const [d0, d1] of rows) {
+      const sd = d1 - d0, w = A / sd;
+      const n = Math.floor(len / w + 1e-6);
+      if (n < 1 || sd < 3.2) { out.parts.push(R(0, len, d0, d1)); continue; }
+      const ww = len / n;
+      for (let i = 0; i < n; i++) out.units.push({ r: R(i * ww, (i + 1) * ww, d0, d1), area: ww * sd });
+    }
+    out.alongU = alongU;
+    return out;
+  }
+
+  /* ── 지상층(격자 매스) ───────────────────────── */
+  function cellFloor(Bs, r, f, opt = {}) {
+    const st = Bs.step, M = mk(Bs), sc = r.sc, spec = r.spec, K = AP.SPPlan.key;
+    const keys = new Set(f.cells.map((x) => K(x.c.iu, x.c.iv)));
+    const cores = r.cores.map((c) => ({ c, cr: coreCells(c, st) }));
+    const inCore = (u, v) => cores.some(({ cr }) => u >= cr[0] && u < cr[2] && v >= cr[1] && v < cr[3]);
+    // 외곽선
+    for (const loop of AP.SPPlan.outline(keys)) M.poly('A-BLDG', loop.map(([u, v]) => [u * st, v * st]), true, { fill: '#ffffff', w: 2 });
+    const free = new Set([...keys].filter((k) => { const [u, v] = k.split(':').map(Number); return !inCore(u, v); }));
+    // 북쪽이 v 큰 쪽인지
+    const dW = Bs.toW(0, 1), northIsHighV = dW[1] > 0;
+    const units = [], rooms = [], corrs = [];
+    const isUnitUse = (sc.housing || sc.kind === 'offi') && f.use === sc.use && !f.pil;
+    const rest = new Set(free);
+    const minB = Math.ceil(4 / st);
+    for (let it = 0; it < 14; it++) {
+      const R = maxRect(rest, minB);
+      if (!R || (R[2] - R[0]) * (R[3] - R[1]) * st * st < 24) break;
+      for (let u = R[0]; u < R[2]; u++) for (let v = R[1]; v < R[3]; v++) rest.delete(K(u, v));
+      rooms.push(R.map((x) => x * st));
+    }
+    const restA = rest.size * st * st;
+    const cuts = [];
+    let shop = 0;
+    for (const rc of rooms) {
+      const ar = (rc[2] - rc[0]) * (rc[3] - rc[1]);
+      if (f.pil) continue;
+      if (isUnitUse) {
+        const A = (r.unit || 26) * 1.08;
+        const dv = subdivide(rc, { A, depth: sc.kind === 'offi' ? 6.6 : AP.SPHousing.depthOf(r.unit || 59) }, northIsHighV);
+        if (dv.corr) { M.rect('A-CORR', dv.corr, { fill: '#f1f3f6' }); corrs.push({ r: dv.corr, kind: dv.kind }); }
+        for (const u of dv.units) {
+          units.push(u);
+          M.rect('A-UNIT', u.r, { fill: sc.kind === 'offi' ? '#eef5ff' : '#eefaf1' });
+          const c = [(u.r[0] + u.r[2]) / 2, (u.r[1] + u.r[3]) / 2], mn = Math.min(u.r[2] - u.r[0], u.r[3] - u.r[1]);
+          M.text('A-TEXT', [c[0], c[1] + (mn >= 4 ? 0.35 : 0)], `${units.length}`, Math.min(0.55, mn * 0.22));
+          if (mn >= 4) M.text('A-TEXT', [c[0], c[1] - 0.5], `${fmt(u.area / 1.08, 1)}㎡`, 0.38, { fill: '#64748b', small: true });
+          cuts.push(dv.alongU ? u.r[2] : null);
+        }
+        for (const q of dv.parts) M.rect('A-UNIT', q, { fill: '#f7f7f5', label: '공용' });
+      } else if (f.use === 'n2') {
+        const alongU = rc[2] - rc[0] >= rc[3] - rc[1], len = alongU ? rc[2] - rc[0] : rc[3] - rc[1];
+        const n = Math.max(1, Math.round(len / 7)), ww = len / n;
+        for (let i = 0; i < n; i++) {
+          const q = alongU ? [rc[0] + i * ww, rc[1], rc[0] + (i + 1) * ww, rc[3]] : [rc[0], rc[1] + i * ww, rc[2], rc[1] + (i + 1) * ww];
+          shop++;
+          M.rect('A-UNIT', q, { fill: '#fff6e8' });
+          M.text('A-TEXT', [(q[0] + q[2]) / 2, (q[1] + q[3]) / 2], `근생 ${shop}`, 0.5);
+          M.text('A-TEXT', [(q[0] + q[2]) / 2, (q[1] + q[3]) / 2 - 0.75], `${fmt((q[2] - q[0]) * (q[3] - q[1]), 1)}㎡`, 0.38, { fill: '#64748b' });
+          units.push({ r: q, area: (q[2] - q[0]) * (q[3] - q[1]), shop: true });
+        }
+      } else {
+        M.rect('A-UNIT', rc, { fill: '#f3f6fb' });
+        M.text('A-TEXT', [(rc[0] + rc[2]) / 2, (rc[1] + rc[3]) / 2], `${sc.id === 'off' ? '업무(개방형)' : '실'} ${fmt(ar, 0)}㎡`, 0.6);
+      }
+    }
+    // 필로티(주차)
+    if (f.pil) {
+      let cu = 0, cv = 0; for (const x of f.cells) { cu += (x.c.iu + 0.5) * st; cv += (x.c.iv + 0.5) * st; }
+      M.text('A-TITLE', [cu / f.cells.length, cv / f.cells.length], '필로티 주차', 0.9, { bg: '#fff' });
+      const L0 = r.pk && r.pk.groundLayout;
+      if (L0) drawStalls(M, L0);
+    }
+    // 코어
+    const cd = r.cores.map((c) => drawCore(M, coreRect(c, st), c, spec));
+    // 방화구획
+    const sprinkler = r.N >= 6 || (opt.sprinkler ?? false);
+    const limit = AP.SPPlan.compartLimit(Bs.p, f.k, { sprinkler, nonComb: true });
+    const freeArr = [...free].map((k) => { const [iu, iv] = k.split(':').map(Number); return { iu, iv }; });
+    const comp = compartments(M, freeArr, limit, st, cuts.filter((x) => x != null).map((x) => Math.round(x / st)));
+    // 피난: 가장 먼 곳 → 직통계단
+    const w = AP.SPPlan.walk(keys, cores.map(({ c, cr }) => ({ r: cr, stair: c.stair })), st);
+    const wl = walkLim(Bs, r, f.k);
+    drawWalk(M, w, st, wl);
+    const unitIssue = isUnitUse && !units.length;
+    const check = {
+      walk: w.max, walkLim: wl, walkOK: w.max <= wl + 1e-6, unreach: w.unreach,
+      comp: comp.n, compMax: comp.max, compLim: limit, compOK: comp.max <= limit + 1e-6, sprinkler,
+      stairs: r.cores.filter((c) => c.stair).length, stairsReq: spec.stairs,
+      units: isUnitUse ? units.length : f.use === 'n2' ? units.length : null, corr: [...new Set(corrs.map((x) => x.kind))].join(', '),
+      rest: restA, issues: [],
+    };
+    if (!check.walkOK) check.issues.push(`보행거리 ${fmt(w.max, 1)}m > ${wl}m`);
+    if (w.unreach > 0.5) check.issues.push(`계단에 닿지 않는 부분 ${fmt(w.unreach, 0)}㎡`);
+    if (!check.compOK) check.issues.push(`방화구획 ${fmt(comp.max, 0)}㎡ > ${fmt(limit, 0)}㎡`);
+    if (unitIssue) check.issues.push('호실을 나눌 수 있는 판이 없음');
+    if (check.stairs < check.stairsReq) check.issues.push(`직통계단 ${check.stairs}/${check.stairsReq}개소`);
+    return { M, check, units, cores: cd, comp };
+  }
+
+  /* 방화구획: 띠로 나누고, 가까운 호실 경계(±3m)에 맞춤 */
+  function compartments(M, cellsArr, limit, st, snaps) {
+    const cellA = st * st;
+    const base = AP.SPPlan.compartments(cellsArr, limit, cellA);
+    let cuts = base.cuts.slice();
+    if (snaps.length) cuts = cuts.map((c) => { let b = c, bd = Infinity; for (const s of snaps) { const d = Math.abs(s - c); if (d < bd && d * st <= 3) { bd = d; b = s; } } return b; });
+    cuts = [...new Set(cuts)].sort((a, b) => a - b);
+    const parts = new Array(cuts.length + 1).fill(0);
+    for (const x of cellsArr) { let i = 0; while (i < cuts.length && x.iu >= cuts[i]) i++; parts[i] += cellA; }
+    // 구획선
+    for (const c of cuts) {
+      const vs = [...new Set(cellsArr.filter((x) => x.iu === c || x.iu === c - 1).map((x) => x.iv))].sort((a, b) => a - b);
+      for (let i = 0; i < vs.length;) { let j = i; while (j + 1 < vs.length && vs[j + 1] === vs[j] + 1) j++; M.line('A-FIRE', [c * st, vs[i] * st], [c * st, (vs[j] + 1) * st], { w: 2.2, dash: true }); i = j + 1; }
+    }
+    return { n: parts.filter((a) => a > 0).length, max: Math.max(...parts), parts, cuts };
+  }
+
+  function drawWalk(M, w, st, lim) {
+    if (!w || !w.path || w.path.length < 2) return;
+    const pts = w.path.map(([u, v]) => [(u + 0.5) * st, (v + 0.5) * st]);
+    const out = pts.filter((q, i) => { if (!i || i === pts.length - 1) return true; const a = pts[i - 1], b = pts[i + 1]; return Math.abs((q[0] - a[0]) * (b[1] - q[1]) - (q[1] - a[1]) * (b[0] - q[0])) > 1e-6; });
+    M.poly('A-EVAC', out, false, { w: 1.8, arrow: true, ok: w.max <= lim + 1e-6 });
+    M.text('A-EVAC', [pts[0][0], pts[0][1] + 0.9], `피난 ${fmt(w.max, 1)}m / ${lim}m`, 0.55, { fill: w.max <= lim + 1e-6 ? '#15803d' : '#dc2626', bg: '#fff' });
+  }
+
+  function drawStalls(M, L) {
+    const back = (q) => (L.back ? L.back(q) : q);
+    const W = (rc) => R4(rc).map(back);
+    for (const a of L.aisles || []) M.polyW('A-PARK-AISLE', W(a), true, { fill: '#eef0f3' });
+    if (L.cross) M.polyW('A-PARK-AISLE', W(L.cross), true, { fill: '#eef0f3' });
+    for (const s of L.stalls || []) {
+      const l = s.type === 'dis' ? 'A-PARK-DIS' : s.type === 'ev' ? 'A-PARK-EV' : 'A-PARK';
+      M.polyW(l, W(s.rc), true, { fill: { dis: '#dbe7f6', ev: '#e8f7ec', ext: '#eef3f9', light: '#fdf6e3', fam: '#fde8ef' }[s.type] || '#ffffff' });
+      if (s.walk) M.polyW('A-PARK-DIS', W(s.walk), true, { fill: '#f1f5fb' });
+      M.textW('A-TEXT', back([(s.rc[0] + s.rc[2]) / 2, (s.rc[1] + s.rc[3]) / 2]), { dis: '장', ev: 'EV', ext: '확', light: '경', fam: '배' }[s.type] || String(s.no || ''), 0.42);
+    }
+  }
+
+  /* ── 아파트 층 ─────────────────────────────── */
+  function slabFloor(Bs, r, f) {
+    const M = mk(Bs), spec = r.spec;
+    const sprinkler = true; // 아파트: 스프링클러 전 층(소방시설법 시행령 별표4)
+    const limit = AP.SPPlan.compartLimit(Bs.p, f.k, { sprinkler, nonComb: true });
+    const dW = Bs.toW(0, 1), northHigh = dW[1] > 0;
+    let walk = 0, compMax = 0, n = 0, path = null;
+    const wl = walkLim(Bs, r, f.k);
+    const units = [];
+    const dongs = new Set();
+    for (const m of f.mods) {
+      dongs.add(m.dong);
+      M.rect('A-BLDG', m.rect, { fill: '#ffffff', w: 2 });
+      for (const un of m.units) {
+        n++;
+        const ar = Math.abs(F.area(un.poly));
+        M.poly('A-UNIT', un.poly, true, { fill: un.t.excl <= 60 ? '#eefaf1' : '#eef5ff' });
+        const xs = un.poly.map((q) => q[0]), ys = un.poly.map((q) => q[1]);
+        const c = [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2 - 0.8];
+        M.text('A-TEXT', c, `${un.t.name}`, 0.7);
+        M.text('A-TEXT', [c[0], c[1] - 0.95], `전용 ${fmt(un.t.excl, 1)}㎡ · 바닥 ${fmt(ar, 1)}㎡`, 0.38, { fill: '#64748b' });
+        units.push({ t: un.t, area: ar, mod: m });
+        compMax = Math.max(compMax, ar);
+        // 대피공간(4층 이상) — 남쪽 바깥 모서리 발코니 쪽 2㎡(1.4 × 1.5)
+        if (f.k >= 4) {
+          const sY = northHigh ? Math.min(...ys) : Math.max(...ys), sgn = northHigh ? 1 : -1;
+          const outerX = Math.abs(Math.min(...xs) - m.rect[0]) < 1e-6 ? Math.min(...xs) : Math.max(...xs), sx = outerX === Math.min(...xs) ? 1 : -1;
+          const q = [outerX, sY, outerX + sx * 1.5, sY + sgn * 1.4];
+          M.rect('A-REFUGE', [Math.min(q[0], q[2]), Math.min(q[1], q[3]), Math.max(q[0], q[2]), Math.max(q[1], q[3])], { fill: '#fff1c2' });
+        }
+        // 피난: 세대 가장 먼 모서리 → 계단실 출입구
+        const door = [(m.core[0] + m.core[2]) / 2, northHigh ? m.core[1] : m.core[3]];
+        for (const q of un.poly) { const d = Math.abs(q[0] - door[0]) + Math.abs(q[1] - door[1]); if (d > walk) { walk = d; path = [q, [door[0], q[1]], door]; } }
+      }
+      const c = r.cores.find((x) => x.mod === m) || { ev: 1, stair: true };
+      drawCore(M, m.core, c, spec);
+    }
+    for (const d of dongs) {
+      const ms = f.mods.filter((m) => m.dong === d);
+      const x0 = Math.min(...ms.map((m) => m.rect[0])), x1 = Math.max(...ms.map((m) => m.rect[2])), y1 = Math.max(...ms.map((m) => m.rect[3])), y0 = Math.min(...ms.map((m) => m.rect[1]));
+      M.text('A-TITLE', [(x0 + x1) / 2, northHigh ? y1 + 1.6 : y0 - 1.6], `${d.no}동 ${f.k}층`, 1.0, { bold: true });
+    }
+    if (path) {
+      M.poly('A-EVAC', path, false, { w: 1.8, arrow: true, ok: walk <= wl });
+      M.text('A-EVAC', [path[0][0], path[0][1] + (northHigh ? -0.9 : 0.9)], `피난 ${fmt(walk, 1)}m / ${wl}m`, 0.55, { fill: walk <= wl ? '#15803d' : '#dc2626', bg: '#fff' });
+    }
+    const check = {
+      walk, walkLim: wl, walkOK: walk <= wl + 1e-6, unreach: 0,
+      comp: n + f.mods.length, compMax, compLim: limit, compOK: compMax <= limit + 1e-6, sprinkler, compKind: '세대·계단실별',
+      stairs: f.mods.length, stairsReq: f.mods.length, units: n, corr: '계단실형(복도 없음)', refuge: f.k >= 4, issues: [],
+    };
+    if (!check.walkOK) check.issues.push(`보행거리 ${fmt(walk, 1)}m > ${wl}m`);
+    if (!check.compOK) check.issues.push(`세대 면적 ${fmt(compMax, 0)}㎡ > 방화구획 ${fmt(limit, 0)}㎡ — 세대 안 구획 필요`);
+    return { M, check, units };
+  }
+
+  /* ── 지하층 ───────────────────────────────── */
+  function basementFloor(Bs, r, i) {
+    const M = mk(Bs), st = Bs.step, pk = r.pk || {}, K = AP.SPPlan.key;
+    if (!pk.Bm) return null;
+    M.polyW('A-BSMT', pk.Bm, true, { fill: '#ffffff', w: 2 });
+    if (pk.layout) drawStalls(M, pk.layout);
+    if (pk.ramp) { M.polyW('A-RAMP', pk.ramp.ring, true, { hatch: true }); M.polyW('A-RAMP', [pk.ramp.top, pk.ramp.bot], false, { arrow: true }); }
+    // 기계·전기실(첫 지하층)
+    const cd = r.cores.map((c) => drawCore(M, coreRect(c, st), Object.assign({}, c, { ev: c.ev }), r.spec));
+    // 칸: 지하 외곽 안
+    for (const x of pk.extra || []) drawCore(M, x.r.map((v) => v * st), { ev: 0, main: false }, r.spec);
+    const cells = Bs.cells.filter((c) => F.inside(c.c, pk.Bm));
+    const keys = new Set(cells.map((c) => K(c.iu, c.iv)));
+    const cores = r.cores.filter((c) => c.stair).map((c) => ({ r: coreCells(c, st), stair: true })).concat((pk.extra || []).map((x) => ({ r: x.r, stair: true })));
+    const inCore = (u, v) => cores.some(({ r: cr }) => u >= cr[0] && u < cr[2] && v >= cr[1] && v < cr[3]);
+    const freeArr = cells.filter((c) => !inCore(c.iu, c.iv)).map((c) => ({ iu: c.iu, iv: c.iv }));
+    const limit = AP.SPPlan.compartLimit(Bs.p, 1, { sprinkler: true, nonComb: true });
+    const comp = compartments(M, freeArr, limit, st, []);
+    const w = AP.SPPlan.walk(keys, cores, st);
+    const wlB = walkLim(Bs, r, 1);
+    drawWalk(M, w, st, wlB);
+    const n = pk.perB || 0;
+    const check = { walk: w.max, walkLim: wlB, walkOK: w.max <= wlB + 1e-6, unreach: w.unreach, comp: comp.n, compMax: comp.max, compLim: limit, compOK: comp.max <= limit + 1e-6, sprinkler: true,
+      stairs: cores.length, stairsReq: Math.min(2, Math.max(1, cores.length)), units: null, park: n, corr: '', issues: [] };
+    if (!check.walkOK) check.issues.push(`보행거리 ${fmt(w.max, 1)}m > ${wlB}m`);
+    if (!check.compOK) check.issues.push(`방화구획 ${fmt(comp.max, 0)}㎡ > ${fmt(limit, 0)}㎡`);
+    const meA = i === 1 ? pk.me : 0;
+    return { M, check, park: n, me: meA, cores: cd };
+  }
+
+  /* ── 배치도 ───────────────────────────────── */
+  function sitePlan(Bs, r) {
+    const M = mk(Bs), st = Bs.step;
+    for (const e of Bs.E) if (Bs.rd[e.i].road) {
+      const w = +Bs.rd[e.i].w || 0;
+      M.polyW('A-ROAD', [e.a, e.b, [e.b[0] + e.out[0] * w, e.b[1] + e.out[1] * w], [e.a[0] + e.out[0] * w, e.a[1] + e.out[1] * w]], true, { fill: '#eceff3' });
+      M.textW('A-TEXT', [(e.a[0] + e.b[0]) / 2 + e.out[0] * w / 2, (e.a[1] + e.b[1]) / 2 + e.out[1] * w / 2], `도로 ${fmt(w, 1)}m`, 0.9);
+    }
+    M.polyW('A-SITE', Bs.ring, true, { w: 2, dash: true });
+    if (Bs.lineRing && Bs.lineRing !== Bs.ring) M.polyW('A-LINE', Bs.lineRing, true);
+    if (r.pk && r.pk.Bm) M.polyW('A-BSMT', r.pk.Bm, true, { dash: true });
+    if (r.dongs) {
+      for (const d of r.dongs) for (const m of d.mods) { M.rect('A-BLDG', m.rect, { fill: '#ffffff', w: 2 }); M.text('A-TEXT', [(m.rect[0] + m.rect[2]) / 2, (m.rect[1] + m.rect[3]) / 2 - 1.2], `${m.floors}F`, 0.8); }
+      for (const d of r.dongs) M.text('A-TITLE', [(d.u0 + d.u1) / 2 * st, (d.v0 + d.v1) / 2 * st + 0.6], `${d.no}동`, 1.3, { bold: true });
+    } else {
+      const cnt = new Map();
+      for (const f of r.floors) for (const x of f.cells) { const k = x.c.iu + ':' + x.c.iv; cnt.set(k, (cnt.get(k) || 0) + 1); }
+      const byN = new Map();
+      for (const [k, n] of cnt) { if (!byN.has(n)) byN.set(n, new Set()); byN.get(n).add(k); }
+      for (const loop of AP.SPPlan.outline(new Set(cnt.keys()))) M.poly('A-BLDG', loop.map(([u, v]) => [u * st, v * st]), true, { fill: '#ffffff', w: 2 });
+      for (const [n, ks] of byN) {
+        for (const loop of AP.SPPlan.outline(ks)) {
+          M.poly('A-BLDG', loop.map(([u, v]) => [u * st, v * st]), true, { w: 0.6 });
+        }
+        const R = maxRect(ks, 2);
+        if (R && (R[2] - R[0]) * (R[3] - R[1]) * st * st > 6) M.text('A-TEXT', [(R[0] + R[2]) / 2 * st, (R[1] + R[3]) / 2 * st], `${n}F`, 0.9, { bold: true });
+      }
+    }
+    for (const c of r.cores) M.rect('A-CORE', coreRect(c, st), { fill: '#1f2937' });
+    if (r.pk && r.pk.ramp) { M.polyW('A-RAMP', r.pk.ramp.ring, true, { hatch: true }); M.polyW('A-RAMP', [r.pk.ramp.top, r.pk.ramp.bot], false, { arrow: true }); }
+    return { M, site: true };
+  }
+
+  /* ── 층 목록(같은 평면은 묶음) ───────────────── */
+  const band = (k) => (k >= 16 ? 'X' : k >= 11 ? 'H' : k >= 4 ? 'M' : k >= 2 ? 'L' : 'G');
+  function sig(f) { return (f.mods ? f.mods.map((m) => m.dong.no + ':' + m.u0).join(',') : f.cells.length + ':' + (f.cells[0] && f.cells[0].c.iu) + ':' + f.use + ':' + (f.pil ? 1 : 0) + ':' + (f.units ?? '')) + ':' + band(f.k); }
+  function floorsOf(r) {
+    const out = [];
+    for (const f of r.floors) {
+      const s = sig(f), last = out[out.length - 1];
+      if (last && last.sig === s) { last.k1 = f.k; last.ks.push(f.k); continue; }
+      out.push({ key: 'F' + f.k, sig: s, k0: f.k, k1: f.k, ks: [f.k], f });
+    }
+    for (let i = 1; i <= (r.floorsB ?? (r.pk && r.pk.floorsB) ?? 0); i++) out.unshift({ key: 'B' + i, b: i, ks: [], label: `B${i}` });
+    out.forEach((x) => { if (!x.b) x.label = x.k0 === x.k1 ? `${x.k0}F` : `${x.k0}F~${x.k1}F`; });
+    return out;
+  }
+  function model(Bs, r, key) {
+    let c = C.get(r); if (!c) { c = new Map(); C.set(r, c); }
+    if (c.has(key)) return c.get(key);
+    let m;
+    if (key === 'site') m = sitePlan(Bs, r);
+    else if (key[0] === 'B') m = basementFloor(Bs, r, +key.slice(1));
+    else { const f = r.floors.find((x) => x.k === +key.slice(1)); m = f ? (f.mods ? slabFloor(Bs, r, f) : cellFloor(Bs, r, f)) : null; }
+    c.set(key, m);
+    return m;
+  }
+  /* 모든 층 검토 */
+  function review(Bs, r) {
+    return floorsOf(r).map((g) => {
+      const m = model(Bs, r, g.key);
+      return { g, check: m ? m.check : null };
+    });
+  }
+  /* 평면에서 나온 호실 수를 배치안 값으로(오피스텔·다세대) */
+  function adopt(Bs, r) {
+    if (r.dongs || !(r.sc.housing || r.sc.kind === 'offi') || !r.unit) return;
+    let units = 0, excl = 0, small = 0;
+    for (const f of r.floors) {
+      if (f.use !== r.sc.use || f.pil) continue;
+      const m = cellFloor(Bs, r, f);
+      f.units = m.units.length;
+      f.excl = m.units.reduce((a, u) => a + u.area / 1.08, 0);
+      f.corr = Math.max(0, f.area - f.core - m.units.reduce((a, u) => a + u.area, 0));
+      units += f.units; excl += f.excl; if (r.unit <= 60) small += f.units;
+    }
+    if (units) Object.assign(r, { units, excl, small, unitsFrom: 'plan' });
+    C.delete(r);
+  }
+
+  /* ── SVG ─────────────────────────────────── */
+  const STY = {
+    'A-SITE': 'stroke="#c0392b" fill="none"', 'A-LINE': 'stroke="#e67e22" fill="none"', 'A-ROAD': 'stroke="none"', 'A-BSMT': 'stroke="#8b5cf6"',
+    'A-BLDG': 'stroke="#111827"', 'A-CORE': 'stroke="#111827"', 'A-STAIR': 'stroke="#334155" fill="none"', 'A-ELEV': 'stroke="#334155" fill="none"',
+    'A-UNIT': 'stroke="#64748b"', 'A-CORR': 'stroke="#94a3b8"', 'A-REFUGE': 'stroke="#b45309"', 'A-FIRE': 'stroke="#dc2626" fill="none"', 'A-EVAC': 'stroke="#16a34a" fill="none"',
+    'A-PARK': 'stroke="#94a3b8"', 'A-PARK-AISLE': 'stroke="none"', 'A-PARK-DIS': 'stroke="#2563eb"', 'A-PARK-EV': 'stroke="#16a34a"', 'A-RAMP': 'stroke="#8b5cf6"',
+  };
+  const ORDER = ['A-ROAD', 'A-BSMT', 'A-PARK-AISLE', 'A-BLDG', 'A-CORR', 'A-UNIT', 'A-PARK', 'A-PARK-DIS', 'A-PARK-EV', 'A-REFUGE', 'A-RAMP', 'A-CORE', 'A-STAIR', 'A-ELEV', 'A-SITE', 'A-LINE', 'A-FIRE', 'A-EVAC'];
+  function svgOf(Bs, mdl, opt = {}) {
+    if (!mdl) return '';
+    const M = mdl.M;
+    const all = M.ents.flatMap((e) => e.pts).concat(mdl.site ? Bs.ring : []);
+    const xs = all.map((q) => q[0]), ys = all.map((q) => q[1]);
+    const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+    const pad = Math.max(x1 - x0, y1 - y0) * 0.06 + 2, W = x1 - x0 + pad * 2, H = y1 - y0 + pad * 2, u = Math.max(W, H) / 420;
+    const P = (pts, closed) => pts.map((q, i) => `${i ? 'L' : 'M'}${q[0].toFixed(2)} ${(-q[1]).toFixed(2)}`).join('') + (closed ? 'Z' : '');
+    let b = '';
+    const ents = M.ents.slice().sort((a, c) => ORDER.indexOf(a.l) - ORDER.indexOf(c.l));
+    for (const e of ents) {
+      if (opt.hide && opt.hide.includes(e.l)) continue;
+      const sw = (e.w || (e.l === 'A-STAIR' || e.l === 'A-ELEV' ? 0.5 : 0.8)) * u;
+      const fill = e.hatch ? 'url(#fp-hatch)' : e.fill && e.closed ? e.fill : 'none';
+      b += `<path d="${P(e.pts, e.closed)}" ${STY[e.l] || 'stroke="#333"'} fill="${fill}" stroke-width="${sw}"${e.dash ? ` stroke-dasharray="${6 * u} ${3 * u}"` : ''}${e.arrow ? ` marker-end="url(#fp-ar${e.l === 'A-EVAC' ? (e.ok === false ? 'r' : 'g') : 'p'})"` : ''}${e.l === 'A-EVAC' && e.ok === false ? ' style="stroke:#dc2626"' : ''}/>`;
+    }
+    for (const t of M.texts) {
+      if (opt.hide && opt.hide.includes(t.l)) continue;
+      const fs = t.small ? t.h : Math.max(t.h, Math.min(7 * u, t.h * 2.2));
+      if (t.bg) b += `<text x="${t.x.toFixed(2)}" y="${(-t.y).toFixed(2)}" font-size="${fs}" text-anchor="middle" dominant-baseline="middle" stroke="#fff" stroke-width="${fs * 0.35}" fill="#fff">${esc(t.s)}</text>`;
+      b += `<text x="${t.x.toFixed(2)}" y="${(-t.y).toFixed(2)}" font-size="${fs}" text-anchor="middle" dominant-baseline="middle" fill="${t.fill || '#111827'}"${t.bold ? ' font-weight="700"' : ''}>${esc(t.s)}</text>`;
+    }
+    b += F.north(x1 + pad * 0.5, -y1 + pad * 0.1, 20 * u);
+    b += F.scaleBar(x0, -y0 + pad * 0.6, Math.max(W, H) * 0.4, 1, 9 * u);
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${x0 - pad} ${-y1 - pad} ${W} ${H}" class="sp-svg" font-family="Pretendard, 'Noto Sans KR', sans-serif">
+      <defs>${['g:#16a34a', 'r:#dc2626', 'p:#8b5cf6'].map((s) => { const [k, c] = s.split(':'); return `<marker id="fp-ar${k}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L10 5L0 10Z" fill="${c}"/></marker>`; }).join('')}
+      <pattern id="fp-hatch" width="${4 * u}" height="${4 * u}" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="${4 * u}" stroke="#8b5cf6" stroke-width="${0.7 * u}"/></pattern></defs>
+      <rect x="${x0 - pad}" y="${-y1 - pad}" width="${W}" height="${H}" fill="#fff"/>${b}</svg>`;
+  }
+
+  /* ── DWG · DXF (mm) ─────────────────────── */
+  function sheets(Bs, r, title) {
+    const list = [{ key: 'site', label: '배치도' }].concat(floorsOf(r).map((g) => ({ key: g.key, label: g.b ? `지하${g.b}층 평면도` : `${g.label} 평면도` })));
+    const out = { ents: [], texts: [] };
+    let ox = 0;
+    const all = Bs.ring.concat(r.pk && r.pk.Bm ? r.pk.Bm : []);
+    const bx = [Math.min(...all.map((q) => q[0])), Math.min(...all.map((q) => q[1])), Math.max(...all.map((q) => q[0])), Math.max(...all.map((q) => q[1]))];
+    const Wd = bx[2] - bx[0] + 20;
+    for (const s of list) {
+      const m = model(Bs, r, s.key);
+      if (!m) continue;
+      const T = (q) => [(q[0] - bx[0] + ox) * 1000, (q[1] - bx[1]) * 1000];
+      out.ents.push({ l: 'A-SITE', closed: true, pts: Bs.ring.map(T) });
+      for (const e of m.M.ents) if (!(s.key === 'site' && e.l === 'A-SITE')) out.ents.push({ l: e.l, closed: e.closed, pts: e.pts.map(T) });
+      for (const t of m.M.texts) { const q = T([t.x, t.y]); out.texts.push({ t: 'text', l: t.l, x: q[0], y: q[1], h: t.h * 1000, s: t.s }); }
+      const tq = T([bx[0], bx[1] - 4]);
+      out.texts.push({ t: 'text', l: 'A-TITLE', x: tq[0] + (bx[2] - bx[0]) * 500, y: tq[1], h: 1500, s: `${title} — ${s.label}` });
+      ox += Wd;
+    }
+    return out;
+  }
+  function dxf(Bs, r, title) {
+    const s = sheets(Bs, r, title);
+    // AP.DXF.write는 왼쪽 아래 기준 문자 — 가운데 맞춤 대신 약간 왼쪽으로
+    const texts = s.texts.map((t) => Object.assign({}, t, { x: t.x - t.h * 0.3 * String(t.s).length }));
+    return AP.DXF.write(LAYERS, s.ents.concat(texts));
+  }
+  async function dwg(Bs, r, title) {
+    const m = await AP.DXF.acad();
+    const s = sheets(Bs, r, title);
+    const doc = new m.CadDocument();
+    const L = {};
+    for (const l of LAYERS) { const x = new m.Layer(l.name); x.color = new m.Color(l.color); doc.layers.add(x); L[l.name] = x; }
+    for (const e of s.ents) {
+      if (e.pts.length < 2) continue;
+      if (e.pts.length === 2 && !e.closed) { const ln = new m.Line(new m.XYZ(e.pts[0][0], e.pts[0][1], 0), new m.XYZ(e.pts[1][0], e.pts[1][1], 0)); ln.layer = L[e.l]; doc.entities.add(ln); continue; }
+      const pl = new m.LwPolyline(e.pts.map((q) => new m.XY(q[0], q[1])));
+      pl.isClosed = !!e.closed; pl.layer = L[e.l]; doc.entities.add(pl);
+    }
+    for (const t of s.texts) {
+      const x = new m.TextEntity(t.s);
+      x.height = t.h; x.insertPoint = new m.XYZ(t.x - t.h * 0.3 * String(t.s).length, t.y - t.h / 2, 0); x.layer = L[t.l] || L['A-TEXT'];
+      doc.entities.add(x);
+    }
+    return m.DwgWriter.writeToBuffer(doc);
+  }
+
+  return { walkLim, coreCells, model, floorsOf, review, adopt, svgOf, dxf, dwg, sheets, LAYERS, _t: { maxRect, subdivide } };
+})();
