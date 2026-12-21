@@ -88,7 +88,7 @@ AP.Dupa = (() => {
   }
   async function findZone(p) {
     const s = p.site;
-    if (!AP.VWorld.key()) throw new Error('브이월드 인증키가 없어 구역을 자동으로 찾을 수 없습니다(설정 탭). 구역명을 직접 입력하세요.');
+    if (!AP.VWorld.key()) throw new Error('브이월드 인증키가 없어 구역을 자동으로 찾을 수 없습니다(프로젝트 · 설정). 구역명을 직접 입력하세요.');
     if (s.lon == null || s.lat == null) throw new Error('대지 위치가 없습니다. 주소를 먼저 조회하세요.');
     const ll = [+s.lon, +s.lat];
     const feats = await AP.M3.vwLayer('LT_C_UPISUQ161', AP.M3.llBox(ll, 60), 2);
@@ -119,7 +119,7 @@ AP.Dupa = (() => {
     const found = S.found ? S.found.filter((g) => S.all || isDupa(g)) : null;
     const hidden = S.found ? S.found.length - found.length : 0;
     const mark = (g) => (here.some((h) => String(g.org || '').includes(h) || String(g.title || '').includes(h)) ? ' <b class="badge">관할</b>' : '');
-    return `<div class="subcard dupa"><h4>지구단위계획 — 고시 찾기</h4>
+    return `<div class="dupa">
       <div class="dupa-row">
         <label class="fld grow"><span>구역명</span><input data-dupa-f="name" value="${esc(name)}" placeholder="예: ○○ 지구단위계획구역"></label>
         <button data-dupa="zone" ${S.busy ? 'disabled' : ''}>${S.busy === 'zone' ? '찾는 중…' : '대지 위치로 구역 찾기'}</button>
@@ -154,7 +154,7 @@ AP.Dupa = (() => {
         </tbody></table></div>` : '<p class="small muted">기록한 고시가 없습니다. 위 검색에서 추가하거나 직접 추가하세요.</p>'}
       <div class="dupa-links"><button data-dupa="add">＋ 고시 직접 추가</button>
         ${last ? `<button class="primary" data-dupa="apply">최종 고시 값 적용 (${[fin('bcr', '건폐율'), fin('far', '용적률'), fin('height', '높이')].filter(Boolean).join(' · ')})</button>` : ''}</div>
-      <p class="small muted">획지마다 수치가 다르면 이 대지가 속한 획지의 값을 넣으세요. 적용하면 아래 결정값 칸에 들어가 건폐율·용적률 상한 비교에 포함됩니다.</p>
+      <p class="small muted">획지마다 수치가 다르면 이 대지가 속한 획지의 값을 넣으세요. 적용하면 위 결정값 칸에 들어가 건폐율·용적률 상한 비교에 포함됩니다.</p>
     </div>`;
   }
 

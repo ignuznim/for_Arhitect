@@ -208,7 +208,7 @@ out tags geom;`;
   };
 
   async function fetchPlans(ll) {
-    if (!AP.VWorld.key()) throw new Error('브이월드 인증키가 없습니다(설정 탭).');
+    if (!AP.VWorld.key()) throw new Error('브이월드 인증키가 없습니다(프로젝트 · 설정).');
     const bbox = AP.M3.llBox(ll, 800), P = projector(ll);
     const out = [], zoning = [], errs = [];
     for (const L of PLAN_LAYERS) {
@@ -425,7 +425,7 @@ out tags geom;`;
   /* 교통 · 상권 · 계획 · SWOT */
   function html(p) {
     const si = settings(p), ll = siteLL(p), D = S.data || {};
-    if (!ll) return '<p class="muted">대지 위치가 없습니다. <b>01 대지 · 관련 법규</b>에서 주소를 검색해 선택하면 주변 교통·도로·시설·도시계획 정보를 불러옵니다.</p>';
+    if (!ll) return '<p class="muted">대지 위치가 없습니다. <b>01 대지 정보</b>에서 주소를 검색해 선택하면 주변 교통·도로·시설·도시계획 정보를 불러옵니다.</p>';
     const A = analyze(p), osm = D.osm, sug = suggest(p, A);
     const tr = (cells) => `<tr>${cells.map((c) => `<td>${c}</td>`).join('')}</tr>`;
     const rowIn = (list, r, k, ph = '', type = 'text', cls = '') => `<input class="${cls}" type="${type}" data-sil="${list}" data-id="${r.id}" data-k="${k}" value="${esc(r[k] ?? '')}" placeholder="${esc(ph)}">`;

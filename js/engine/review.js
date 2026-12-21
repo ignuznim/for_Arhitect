@@ -96,7 +96,7 @@ AP.Review = {
       if (d.userBcr && d.bcr > aBcr) out.warnings.push(`입력한 건폐율 ${d.bcr}%가 법규 상한 중 최솟값 ${aBcr}%를 초과합니다(완화 근거 확인).`);
       if (d.userFar && d.far > aFar) out.warnings.push(`입력한 용적률 ${d.far}%가 법규 상한 중 최솟값 ${aFar}%를 초과합니다(완화 근거 확인).`);
       if (dupaOn && dB == null && dF == null)
-        out.warnings.push('지구단위계획구역입니다. 결정도서의 건폐율·용적률을 대지 탭에 입력하면 상한 후보에 포함됩니다.');
+        out.warnings.push('지구단위계획구역입니다. 결정도서의 건폐율·용적률을 01 대지 정보의 지구단위계획 칸에 입력하면 상한 후보에 포함됩니다.');
       if (dupaOn && (dB != null || dF != null))
         out.notes.push('지구단위계획 결정값을 상한 후보에 넣어 가장 작은 값을 적용했습니다. 인센티브로 조례보다 완화된 값이 결정된 경우에는 건폐율·용적률을 직접 수정하세요(국토계획법 제52조 제3항).');
       if (siteArea) {

@@ -347,8 +347,8 @@ function empty() {
   if (S.data) return;
   const ll = (S.raw && S.raw.lonlat) || siteLL(S.p);
   el.innerHTML = S.busy ? '<b>지형과 주변 건물을 불러오는 중…</b>'
-    : !ll && !S.p.site.address ? '<b>대상지 위치가 없습니다</b><p>01 대지 탭에서 주소를 조회하면 표고로 지형을 자동으로 만듭니다.</p><button class="small" data-tab-go="site">01 대지로 이동</button>'
-    : !ll ? '<b>대상지 위치를 찾지 못했습니다</b><p>01 대지 탭에서 주소를 조회(Enter)해 목록에서 고르세요.</p><button class="small" data-tab-go="site">01 대지로 이동</button>'
+    : !ll && !S.p.site.address ? '<b>대상지 위치가 없습니다</b><p>01 대지 정보에서 주소를 조회하면 표고로 지형을 자동으로 만듭니다.</p><button class="small" data-tab-go="site">01 대지 정보로 이동</button>'
+    : !ll ? '<b>대상지 위치를 찾지 못했습니다</b><p>01 대지 정보에서 주소를 조회(Enter)해 목록에서 고르세요.</p><button class="small" data-tab-go="site">01 대지 정보로 이동</button>'
     : '<b>지형을 아직 만들지 못했습니다</b><p>네트워크 연결을 확인한 뒤 다시 불러오세요.</p><button class="small" data-m3a="reload">다시 불러오기</button>';
 }
 
@@ -773,7 +773,7 @@ async function autoLoad(o = {}) {
   let ll = o.ll || (S.raw && S.raw.lonlat) || siteLL(p);
   if (!ll) { try { ll = await M3.sitePoint(p); } catch (e) { ll = null; } }
   if (S.p !== p) return;
-  if (!ll) { if (!o.silent) S.msg = '대상지 위치를 알 수 없습니다. 01 대지 탭에서 주소를 조회하세요.'; panel(); empty(); return; }
+  if (!ll) { if (!o.silent) S.msg = '대상지 위치를 알 수 없습니다. 01 대지 정보에서 주소를 조회하세요.'; panel(); empty(); return; }
   const raw = S.raw || {};
   raw.lonlat = ll; raw.addr = p.site.address || '';
   const needDem = o.force || !raw.dem, needVw = !!AP.VWorld.key() && (o.force || !raw.vw);
@@ -791,7 +791,7 @@ async function autoLoad(o = {}) {
       raw.vw = await M3.fetchVWorld(ll, Math.max(p.model.radius, 300) + 100, p.site.pnus && p.site.pnus.length ? p.site.pnus : p.site.pnu);
       notes.push(`건물 ${raw.vw.buildings.length}동 · 필지 ${raw.vw.parcels.length}개`);
     } catch (err) { notes.push('브이월드 실패: ' + err.message); }
-  } else if (!AP.VWorld.key()) notes.push('브이월드 인증키가 없어 주변 건물은 건너뜀(설정 탭)');
+  } else if (!AP.VWorld.key()) notes.push('브이월드 인증키가 없어 주변 건물은 건너뜀(프로젝트 · 설정)');
   S.busy = false;
   if (S.p !== p) return;
   try { await M3.store(p.id, raw); } catch (e) { /* 저장 실패는 화면 표시에 영향 없음 */ }
@@ -801,7 +801,7 @@ async function autoLoad(o = {}) {
 
 async function loadVWorld() {
   const p = S.p, m = p.model;
-  if (!AP.VWorld.key()) { S.msg = '브이월드 인증키가 없습니다(설정 탭).'; return panel(); }
+  if (!AP.VWorld.key()) { S.msg = '브이월드 인증키가 없습니다(프로젝트 · 설정).'; return panel(); }
   S.busy = true; S.msg = '브이월드에서 주변 건물·지적을 불러오는 중…'; panel();
   try {
     let ll = S.raw && S.raw.lonlat;
@@ -1111,7 +1111,7 @@ function anaBody() {
 
 function planBody() {
   const m = S.p.model, pl = m.plan, M = S.mass;
-  if (!S.site) return '<p class="m3-note">대상지 필지 경계(브이월드)나 대지면적(01 대지 탭)이 있어야 매스를 만들 수 있습니다.</p>';
+  if (!S.site) return '<p class="m3-note">대상지 필지 경계(브이월드)나 대지면적(01 대지 정보)이 있어야 매스를 만들 수 있습니다.</p>';
   const row = (label, ctl) => `<label class="m3-f"><span>${label}</span>${ctl}</label>`;
   const num = (k, v, step = 0.1, unit = '') => `<span class="m3-u"><input type="number" step="${step}" data-m3="pl" data-k="${k}" value="${esc(v)}">${unit ? `<em>${unit}</em>` : ''}</span>`;
   const chk = (k, label, dis) => `<label class="m3-tog"><input type="checkbox" data-m3="pl" data-k="${k}" ${pl[k] ? 'checked' : ''} ${dis ? 'disabled' : ''}>${label}</label>`;
@@ -1128,7 +1128,7 @@ function planBody() {
       <tr><th>정북 일조</th><td colspan="2">${M.sl ? (M.clipped ? '사선에 맞춰 상층을 계단형으로 줄임' : '사선 안에 있음') : '적용 안 함'}</td><td>${M.sl ? '<span class="badge ok">반영</span>' : '<span class="badge na">-</span>'}</td></tr>
     </tbody></table>
     ${M.outside ? '<p class="m3-warn">매스 바닥이 대지 경계를 벗어납니다.</p>' : ''}
-    ${!d.maxGfaAbove && M.auto ? '<p class="m3-warn">용도지역·대지면적이 없어 용적률 한도를 모릅니다. 01 대지 탭을 채우면 최대 규모로 쌓습니다.</p>' : ''}`;
+    ${!d.maxGfaAbove && M.auto ? '<p class="m3-warn">용도지역·대지면적이 없어 용적률 한도를 모릅니다. 01 대지 정보을 채우면 최대 규모로 쌓습니다.</p>' : ''}`;
   }
   const applies = AP.zoneByCode(S.p.site.zone) && AP.zoneByCode(S.p.site.zone).residential;
   return `
@@ -1187,7 +1187,7 @@ function panel() {
     ['지형', tsrc === 'dxf' ? badge('ok', '수치지형도') : tsrc === 'dem' ? badge('ok', '공개 표고') : badge('na', '없음'),
       tsrc === 'dem' && raw && raw.dem ? `약 30m 격자 · ${fmt(raw.dem.pts.length / 3, 0)}점` : tsrc === 'dxf' ? `등고선 ${fmt(D.contours.length, 0)}개` : ''],
     ['주변 건물', raw && raw.vw ? badge('ok', '브이월드') : key ? badge('na', '없음') : badge('chk', '인증키 없음'),
-      raw && raw.vw ? `${fmt(raw.vw.buildings.length, 0)}동 · ${raw.vw.at.slice(0, 10)}` : key ? '' : '설정 탭에서 입력'],
+      raw && raw.vw ? `${fmt(raw.vw.buildings.length, 0)}동 · ${raw.vw.at.slice(0, 10)}` : key ? '' : '프로젝트 · 설정에서 입력'],
     ['지적', raw && raw.vw ? badge('ok', '브이월드') : badge('na', '없음'), raw && raw.vw ? `${fmt(raw.vw.parcels.length, 0)}필지` : ''],
     ['수치지형도', raw && raw.dxf && raw.dxf.length ? badge('ok', `${raw.dxf.length}개`) : badge('na', '없음'),
       raw && raw.dxf && raw.dxf.length ? raw.dxf.map((f) => esc(f.name)).join(', ') : '정밀 작업 때 추가'],
@@ -1196,13 +1196,13 @@ function panel() {
   el.innerHTML = [
     sec('site', '대상지 · 데이터', S.busy ? '<span class="m3-busy">불러오는 중</span>' : '', `
       <div class="m3-addr"><b>${esc(p.site.address || '주소 미입력')}</b>
-        <span>${ll ? `${ll[1].toFixed(5)}°N  ${ll[0].toFixed(5)}°E` : '위치 미확인 — 01 대지 탭에서 주소 조회'}</span></div>
+        <span>${ll ? `${ll[1].toFixed(5)}°N  ${ll[0].toFixed(5)}°E` : '위치 미확인 — 01 대지 정보에서 주소 조회'}</span></div>
       <table class="m3-src"><tbody>${srcRows.map(([a, b, c]) => `<tr><th>${a}</th><td>${b}</td><td>${c}</td></tr>`).join('')}</tbody></table>
       ${S.msg ? `<p class="m3-msg">${esc(S.msg)}</p>` : ''}
       ${S.warn ? `<p class="m3-warn">${esc(S.warn)}</p>` : ''}
       ${D && D.warnings.length ? D.warnings.map((w) => `<p class="m3-warn">${esc(w)}</p>`).join('') : ''}
       <div class="m3-btns">
-        <button class="small" data-m3a="reload" ${S.busy ? 'disabled' : ''} title="01 대지 탭의 현재 주소 위치로 지형·주변 건물을 다시 받습니다">현재 주소로 다시 불러오기</button>
+        <button class="small" data-m3a="reload" ${S.busy ? 'disabled' : ''} title="01 대지 정보의 현재 주소 위치로 지형·주변 건물을 다시 받습니다">현재 주소로 다시 불러오기</button>
         ${raw ? '<button class="small ghost danger" data-m3a="clear">지우기</button>' : ''}
       </div>`),
     S.ui && S.ui.embed ? '' : sec('ana', '대지 분석', '', anaBody()),

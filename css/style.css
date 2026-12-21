@@ -833,3 +833,72 @@ span.hs-st.ok { background: #e3f1e6; color: #1f6b35; }
 span.hs-st.chk { background: #fbf1d9; color: #8a5a00; }
 span.hs-st.no { background: #f6e0de; color: #9b2c22; }
 td.hs-st.ok { color: #1f6b35; } td.hs-st.chk { color: #8a5a00; } td.hs-st.no { color: #9b2c22; }
+
+/* ── 단계 메뉴 · 접기 카드 · 단계 이동 (업무 흐름 재구성) ───────────── */
+.nav-group { letter-spacing: .02em; }
+.nav-group.foot { margin-top: auto; border-top: 1px solid #343a41; padding-top: 12px; }
+.tabs { justify-content: flex-start; }
+.tabs .nav-group.foot ~ button { height: 30px; font-size: 12.5px; color: #aab0b7; }
+
+/* 접기 카드: ▸ 표시 + 오른쪽 '펼치기/접기' 알약으로 펼칠 수 있음을 드러냄 */
+.fold > summary { list-style: none; display: flex; align-items: center; gap: 10px; cursor: pointer; user-select: none; min-height: 24px; }
+.fold > summary::-webkit-details-marker { display: none; }
+.fold > summary::before { content: ''; flex: none; width: 0; height: 0; border-left: 5px solid var(--ink-2); border-top: 4px solid transparent; border-bottom: 4px solid transparent; transition: transform .12s; }
+.fold[open] > summary::before { transform: rotate(90deg); }
+.fold > summary .fold-t { font-weight: 600; font-size: 13px; color: var(--ink); }
+.fold > summary .fold-t .small { font-weight: 400; }
+.fold > summary .fold-note { font-size: 12px; color: var(--muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fold > summary .fold-hint { margin-left: auto; flex: none; font-size: 11px; color: var(--accent); border: 1px solid var(--line-2); border-radius: 10px; padding: 1px 9px; background: var(--surface); }
+.fold > summary .fold-hint::after { content: '펼치기 ▾'; }
+.fold[open] > summary .fold-hint::after { content: '접기 ▴'; }
+.fold > summary:hover .fold-hint { border-color: var(--accent); background: var(--accent-bg); }
+.fold > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.card.fold:not([open]) { padding-bottom: 12px; border-top-color: var(--line-2); }
+.card.fold:not([open]):hover { background: var(--subtle); }
+.card.fold[open] > summary { margin-bottom: 12px; }
+.card.fold[open] > summary .fold-note { display: none; }
+.fold-body > :last-child { margin-bottom: 0; }
+/* 카드 안의 하위 접기 */
+.fold.sub { border: 1px solid var(--line); background: var(--subtle); padding: 7px 12px; margin-top: 12px; }
+.fold.sub > summary .fold-t { font-size: 12.5px; }
+.fold.sub[open] { background: var(--surface); }
+.fold.sub[open] > summary { margin-bottom: 10px; }
+.housing .hs-st { font-size: 11px; }
+
+/* 하위 탭 (일정 · 체크리스트) */
+.subtabs { display: flex; gap: 0; border-bottom: 1px solid var(--line-2); margin: 0 0 16px; }
+.subtabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; height: auto; padding: 8px 18px 9px; font-size: 13.5px; color: var(--ink-2); display: flex; flex-direction: column; align-items: flex-start; gap: 1px; }
+.subtabs button small { font-size: 11px; color: var(--muted); font-weight: 400; }
+.subtabs button.on { border-bottom-color: var(--accent); color: var(--ink); font-weight: 600; }
+.subtabs button:hover { background: var(--hover); }
+
+/* 검토 요약 */
+.rv-sum { border-top-color: var(--accent); }
+.rv-kpi { gap: 14px 6px; margin-bottom: 12px; }
+.rv-kpi .stat small { display: block; margin: 0; max-width: 220px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.flag-on { display: flex; flex-wrap: wrap; gap: 4px; margin: 2px 0 4px; }
+.chip { display: inline-block; border: 1px solid var(--line-2); border-radius: 10px; padding: 1px 9px; font-size: 12px; background: var(--surface); }
+.chip.on { border-color: var(--accent); background: var(--accent-bg); color: var(--accent-ink); }
+button.link { border: 0; background: none; padding: 0; height: auto; color: var(--accent); cursor: pointer; font: inherit; text-decoration: underline; }
+.ctx .link-cell { cursor: pointer; }
+.ctx .link-cell:hover b { color: var(--accent); }
+
+/* 이전 · 다음 단계 */
+.stepnav { display: flex; justify-content: space-between; gap: 12px; margin: 28px 0 0; padding-top: 16px; border-top: 1px solid var(--line-2); }
+.stepnav button { height: auto; padding: 8px 14px; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; font-size: 13px; }
+.stepnav button small { font-size: 11px; color: var(--muted); font-weight: 400; }
+.stepnav button.next { align-items: flex-end; border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.stepnav button.next small { color: var(--accent); opacity: .8; }
+
+/* 보고서 · 인쇄: 접기 표시 없이 모두 펼침 */
+.report .fold > summary::before, .report .fold > summary .fold-hint, .report .fold > summary .fold-note { display: none; }
+.report .fold > summary { cursor: default; pointer-events: none; }
+.report .card.fold { border-top-color: var(--rule); }
+@media print {
+  .fold > summary::before, .fold > summary .fold-hint, .fold > summary .fold-note { display: none !important; }
+  .stepnav, .subtabs { display: none !important; }
+}
+@media (max-width: 900px) {
+  .tabs .nav-group.foot ~ button { height: 40px; }
+  .fold > summary .fold-note { display: none; }
+}

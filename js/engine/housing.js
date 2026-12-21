@@ -276,13 +276,13 @@ out geom tags;`;
   const yn = (k, v) => sel(k, v, [['', '미확인'], ['y', '예'], ['n', '아니오']]);
   const inp = (k, v, ph = '', unit = '') => `<span class="hs-in"><input data-hs="${k}" value="${esc(v ?? '')}" placeholder="${esc(ph)}" type="number" step="any">${unit ? `<i>${unit}</i>` : ''}</span>`;
 
-  function card(p) {
+  function card(p, title) {
     const h = H(p), b = base(p);
     const progs = PROGRAMS.filter((g) => g.region === 'all' || (g.region === 'seoul' && b.seoul));
     const res = progs.map((g) => { const reqs = g.check(p, b, h); return { g, reqs, st: status(reqs), ben: g.benefit(p, b, h) }; });
     const auto = h.auto ? `<span class="small muted">자동: ${[h.auto.plat ? `승강장 ${esc(h.auto.plat.name || '')} ${fmt(h.auto.plat.d, 0)}m` : h.auto.stat ? `역 중심 ${esc(h.auto.stat.name || '')} ${fmt(h.auto.stat.d, 0)}m` : '역 없음', h.auto.road ? `간선도로(OSM 주·보조간선) ${esc(h.auto.road.name || '')} ${fmt(h.auto.road.d, 0)}m` : ''].filter(Boolean).join(' · ')} — OpenStreetMap 기준 추정, 승강장 경계·도로 폭은 확인 필요</span>` : '';
-    return `<section class="card housing">
-      <h3>주거 공급 촉진 사업 검토 <span class="muted small">용적률 완화 제도 · 예비 검토</span></h3>
+    const cnt = (k) => res.filter((x) => x.st === k).length;
+    const body = `
       <p class="small muted">대지 조건으로 제도별 요건을 대조합니다. 주된 용도지역 <b>${esc(ZN(b.zone) || '-')}</b>${b.zones.length > 1 ? ` (용도지역 ${b.zones.length}개 — 가장 넓은 부분 기준)` : ''} · 대지면적 ${b.area ? fmt(b.area) + '㎡' : '-'}${b.seoul ? '' : ' · 서울시 제도(역세권 활성화·장기전세·안심주택)는 서울 대지에서만 표시'}.</p>
       <div class="hs-grid">
         <label>역 승강장 경계까지 ${inp('stationDist', h.stationDist, '예: 230', 'm')}</label>
@@ -300,7 +300,7 @@ out geom tags;`;
       </div>
       <div class="dupa-links"><button data-hs-act="auto" ${S.busy ? 'disabled' : ''}>${S.busy ? '찾는 중…' : '역·간선도로 거리 자동 찾기'}</button> ${auto}</div>
       ${S.err ? `<p class="small sg-warn">${esc(S.err)}</p>` : ''}
-      ${res.map(({ g, reqs, st, ben }) => `<details class="hs-prog" ${st !== 'no' ? 'open' : ''}>
+      ${res.map(({ g, reqs, st, ben }) => `<details class="hs-prog" data-fold="hs-${g.id}" ${AP.foldOpen(`hs-${g.id}`, st !== 'no') ? 'open' : ''}>
         <summary><b>${esc(g.name)}</b> <span class="hs-st ${ST[st][1]}">${ST[st][0]}</span> <span class="small muted">${esc(g.summary)}</span></summary>
         <table class="tbl small"><thead><tr><th>요건</th><th>기준</th><th>이 대지</th><th>판정</th></tr></thead><tbody>
           ${reqs.map((r) => `<tr><td>${esc(r.label)}</td><td>${esc(r.rule)}${r.note ? `<div class="muted">${esc(r.note)}</div>` : ''}</td><td>${esc(r.value || '-')}</td><td class="hs-st ${r.ok === true ? 'ok' : r.ok === false ? 'no' : 'chk'}">${r.ok === true ? '충족' : r.ok === false ? '미충족' : '확인'}</td></tr>`).join('')}
@@ -309,8 +309,9 @@ out geom tags;`;
         <ul class="small">${ben.lines.map((l) => `<li>${l}</li>`).join('')}</ul>
         <p class="small muted">근거: ${esc(g.basis)} · <a href="${esc(g.link[1])}" target="_blank" rel="noopener">${esc(g.link[0])}</a></p>
       </details>`).join('')}
-      <p class="small muted">예비 검토입니다. 제도는 수시로 바뀌므로(특히 서울시 운영기준) 사업 추진 전 원문과 담당 부서 사전검토로 확인하세요. 역 거리는 승강장 경계 기준이며, 자동 찾기는 OpenStreetMap 승강장(없으면 역 위치) 기준 추정입니다.</p>
-    </section>`;
+      <p class="small muted">예비 검토입니다. 제도는 수시로 바뀌므로(특히 서울시 운영기준) 사업 추진 전 원문과 담당 부서 사전검토로 확인하세요. 역 거리는 승강장 경계 기준이며, 자동 찾기는 OpenStreetMap 승강장(없으면 역 위치) 기준 추정입니다.</p>`;
+    return AP.fold('rv-housing', `${title || '주거 공급 촉진 사업 검토'} <span class="muted small">용적률 완화 제도 · 예비 검토</span>`, body, {
+      cls: 'housing', note: `${res.length}개 제도 · ${[cnt('ok') && `<span class="hs-st ok">충족 ${cnt('ok')}</span>`, cnt('check') && `<span class="hs-st chk">확인 필요 ${cnt('check')}</span>`, cnt('no') && `미충족 ${cnt('no')}`].filter(Boolean).join(' ')}` });
   }
 
   /* ── 동작 ── */
