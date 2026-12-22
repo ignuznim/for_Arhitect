@@ -1125,3 +1125,7 @@ input.w4 { width: 4.5em; } input.w6 { width: 6.5em; }
 .sp-why>div{display:grid;grid-template-columns:5.5em 1fr;gap:8px}
 .sp-why dt{font-weight:600}
 .sp-why dd{margin:0}
+
+.sp-con th{white-space:normal;word-break:keep-all;min-width:9em;text-align:left}
+.sp-con td{min-width:14em}
+.sp-con tr.off th,.sp-con tr.off td{color:var(--muted,#64748b);font-weight:400}

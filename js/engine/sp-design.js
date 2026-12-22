@@ -85,7 +85,7 @@ AP.SPDesign = (() => {
     // 일조: 자동안보다 높아지면 형태 기준으로 다시 확인
     if (top > r.height + 0.05) {
       if (Bs.sl && r.floors[r.floors.length - 1] && r.floors[r.floors.length - 1].cells && r.floors[r.floors.length - 1].cells.length) {
-        const hs = Math.min(...r.floors[r.floors.length - 1].cells.map((x) => x.c.hs));
+        const hs = Math.min(...r.floors[r.floors.length - 1].cells.map((x) => (r.sc.housing ? x.c.hsH : x.c.hs)));
         if (top > hs + 1e-6) w.push(`높이 ${fmt(top, 2)}m — 자동안 최상층 판 위치에서 정북 일조 허용 높이 ${fmt(hs, 2)}m 초과: 위층을 북쪽 경계에서 더 물리세요`);
       } else w.push(`높이를 자동안(${fmt(r.height, 2)}m)보다 올렸습니다 — 정북 일조·채광·인동 간격을 평면에서 다시 확인`);
     }

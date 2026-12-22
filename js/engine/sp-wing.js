@@ -70,7 +70,9 @@ AP.SPWing = (() => {
             for (const a of new Set([ra, rb - LF])) {
               const b = a + LF, cx = Math.ceil(o.coreA / cellA / dw - 1e-9);
               const slots = (from, dir, lim) => { // 뒷열: 코어·날개 옆에서 바깥으로 세대를 놓음
-                const out = []; for (let i = 0; i < 12; i++) { const p = from + dir * Math.round(i * w2), q = from + dir * Math.round((i + 1) * w2); const r = dir > 0 ? [s1, p, s1 + dw, q] : [s1, q, s1 + dw, p]; if (dir > 0 ? q > lim : q < lim) break; if (!full(r)) break; out.push(r); } return out;
+                const out = []; for (let i = 0; i < 12; i++) { const p = from + dir * Math.round(i * w2), q = from + dir * Math.round((i + 1) * w2); const r = dir > 0 ? [s1, p, s1 + dw, q] : [s1, q, s1 + dw, p]; if ((dir > 0 ? q > lim : q < lim) || !full(r)) { // 남는 폭이 원룸 하나(3.4m)는 되면 작은 세대로 채움
+                    for (let k = Math.min(Math.round(w2), Math.abs(lim - p)); k >= cl(3.4); k--) { const z = dir > 0 ? [s1, p, s1 + dw, p + k] : [s1, p - k, s1 + dw, p]; if (full(z)) { z.small = true; out.push(z); break; } }
+                    break; } out.push(r); } return out;
               };
               const sides = bothSides ? [1, -1] : [sunny];
               const tryPlan = (type, sd, lo, hi, core, wing) => {
@@ -137,7 +139,7 @@ AP.SPWing = (() => {
     for (const [p, q, r, s] of rects) for (let i = p; i < r; i++) for (let j = q; j < s; j++) { const k = i * NT + j; if (!set.has(k)) { set.add(k); cells.push(grid[k]); } }
     const units = [...front, ...B.back, ...(B.wing ? [...B.wing.S, ...B.wing.N] : [])].map((r) => m(r));
     return Object.assign(B, { G, cells, units, corrs: [m([B.s0 + B.d1, B.a, B.s1, B.b]), ...(B.wing ? [m(B.wing.corr)] : [])], coreR: M(B.core),
-      stairR: [...(B.st2 ? [M(B.st2.r)] : []), ...(B.wing && B.wing.stair ? [M(B.wing.stair)] : [])], hN: Math.min(...cells.map((x) => x.n)), len: (B.b - B.a) * st, frontDep: B.d1 * st, dep: B.dw * st, wingLen: B.wing ? (B.wing.box[2] - B.wing.box[0]) * st : 0 });
+      stairR: [...(B.st2 ? [M(B.st2.r)] : []), ...(B.wing && B.wing.stair ? [M(B.wing.stair)] : [])], hN: Math.min(...cells.map((x) => x.n)), len: (B.b - B.a) * st, frontDep: B.d1 * st, dep: B.dw * st, fill: B.back.filter((r) => r.small).length, wingLen: B.wing ? (B.wing.box[2] - B.wing.box[0]) * st : 0 });
   }
   const faceS = (G, Bs) => G.e.out[1] < 0;
 

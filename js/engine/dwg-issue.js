@@ -221,7 +221,7 @@ AP.DwgIssue = (() => {
     const near = (c) => Math.abs(c[0] - x) <= C.st * 0.75;
     for (const q of C.fl) if (q.f.cells && q.f.cells.length) for (const [a, b] of merge(q.f.cells.filter((c) => near(c.c.c)).map((c) => [c.c.c[1] - C.st / 2, c.c.c[1] + C.st / 2]))) S.rect('A-BLDG', X(a), Z(q.z0), X(b), Z(q.z1));
     // 높이 제한선: 1m 띠마다 가장 낮은 값, 남쪽으로 갈수록 낮아지지 않게(격자 톱니 제거)
-    const bin = new Map(); for (const c of Bs.cells) if (near(c.c)) { const q = Math.round(c.c[1]); bin.set(q, Math.min(bin.get(q) ?? Infinity, c.hs)); }
+    const hsOf = (c) => (C.r0.sc.housing ? c.hsH : c.hs), bin = new Map(); for (const c of Bs.cells) if (near(c.c)) { const q = Math.round(c.c[1]); bin.set(q, Math.min(bin.get(q) ?? Infinity, hsOf(c))); }
     let hi = 0; const L = [...bin.entries()].sort((a, b) => b[0] - a[0]).map(([y, h]) => { hi = Math.max(hi, h); return [y, hi]; }).filter((q) => q[1] < cap).map(([y, h]) => [X(y), Z(h)]);
     if (L.length > 1) S.poly('A-LINE', L, false);
     S.text('A-LINE', CX, BY1 - 12, L.length > 1 ? `정북 일조: ${fmt(Bs.sl.h, 1)}m 이하 ${fmt(Bs.sl.near, 1)}m, 초과 부분 높이의 ${fmt(Bs.sl.ratio, 2)}배 이상 띄움 (건축법 시행령 제86조)` : '이 단면에서는 정북 일조 높이 제한이 걸리지 않음', 2.6, 'c');
