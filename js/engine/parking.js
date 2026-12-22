@@ -56,7 +56,7 @@ AP.Parking = (() => {
     }
     return true;
   }
-  const ptFree = (q, B, holes) => inside(q, B) && !holes.some((H) => inside(q, H.r));
+  const ptFree = (q, B, holes) => inside(q, B) && !holes.some((H) => !(H.bb && (q[0] < H.bb[0] || q[0] > H.bb[2] || q[1] < H.bb[1] || q[1] > H.bb[3])) && inside(q, H.r));
 
   /* ── 배치 ─────────────────────────────────────── */
   /* 한 방향(θ)·오프셋·연결 차로 위치에서의 배치 */

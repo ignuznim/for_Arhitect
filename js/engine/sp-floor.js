@@ -76,6 +76,21 @@ AP.SPFloor = (() => {
     return { stair: S, ev };
   }
 
+  /* 십자형 코어: 아래쪽 가로 홀(좌·우·아래 날개) + 세로 홀(위 날개), 왼쪽 위 계단, 오른쪽 승강기 */
+  function drawHub(M, rc, c, spec) {
+    const [x0, y0, x1, y1] = rc, yb = y0 + 2.0, sl = Math.min(spec.sL || 6, y1 - yb);
+    M.rect('A-CORE', rc, { fill: '#e7e9ee' });
+    M.rect('A-CORE', [x0, y0, x1, yb], { fill: '#f8fafc' }); M.rect('A-CORE', [x0 + 2.8, yb, x0 + 5.0, y1], { fill: '#f8fafc' });
+    const S = [x0, yb, x0 + 2.8, yb + sl], xm = x0 + 1.4;
+    M.rect('A-STAIR', S); M.line('A-STAIR', [xm, S[1] + 1.2], [xm, S[3] - 1.2]);
+    for (let y = S[1] + 1.2; y <= S[3] - 1.2 + 1e-6; y += 0.26) M.line('A-STAIR', [S[0], y], [S[2], y]);
+    const ev = [];
+    for (let i = 0; i < Math.min(2, c.ev || 0); i++) { const r = [x0 + 5.1, yb + 0.1 + i * 2.5, x0 + 7.4, yb + 2.4 + i * 2.5]; ev.push(r); M.rect('A-ELEV', r); M.line('A-ELEV', [r[0], r[1]], [r[2], r[3]]); M.line('A-ELEV', [r[0], r[3]], [r[2], r[1]]); }
+    M.text('A-TEXT', [xm, (S[1] + S[3]) / 2], spec.type === 'special' ? '특별피난' : spec.type === 'escape' ? '피난계단' : '직통계단', 0.4, { bg: '#fff', small: true });
+    M.text('A-TEXT', [(x0 + x1) / 2, y0 + 1.0], '홀', 0.45, { small: true });
+    return { stair: S, ev };
+  }
+
   /* 칸 집합 안의 가장 큰 직사각형(최소 변 길이 조건) */
   function maxRect(keys, minB) {
     if (!keys.size) return null;
@@ -338,6 +353,7 @@ AP.SPFloor = (() => {
     const dongs = new Set();
     for (const m of f.mods) {
       dongs.add(m.dong);
+      if (m.hubMod) { drawHub(M, m.core, r.cores.find((x) => x.mod === m) || { ev: 1 }, spec); continue; }
       M.rect('A-BLDG', m.rect, { fill: '#ffffff', w: 2 });
       for (const un of m.units) {
         n++;
@@ -357,9 +373,12 @@ AP.SPFloor = (() => {
           M.rect('A-REFUGE', [Math.min(q[0], q[2]), Math.min(q[1], q[3]), Math.max(q[0], q[2]), Math.max(q[1], q[3])], { fill: '#fff1c2' });
         }
         // 피난: 세대 가장 먼 모서리 → 계단실 출입구
-        const door = [(m.core[0] + m.core[2]) / 2, northHigh ? m.core[1] : m.core[3]];
-        for (const q of un.poly) { const d = Math.abs(q[0] - door[0]) + Math.abs(q[1] - door[1]); if (d > walk) { walk = d; path = [q, [door[0], q[1]], door]; } }
+        const door = m.wing ? AP.SPTower.door(m.hub) : [(m.core[0] + m.core[2]) / 2, northHigh ? m.core[1] : m.core[3]];
+        // 십자형: 날개 안에서 홀 쪽으로 나와 계단 앞으로
+        const hx = m.wing ? (m.k % 2 ? null : (m.k === 2 ? m.hub[0] + 3.9 : door[0])) : door[0], hy = m.wing ? m.hub[1] + 1.0 : 0;
+        for (const q of un.poly) { const d = Math.abs(q[0] - door[0]) + Math.abs(q[1] - door[1]) + (m.wing && m.k === 2 ? 2 * 1.0 + Math.max(0, m.hub[0] + 3.9 - Math.max(q[0], door[0])) * 2 : 0); if (d > walk) { walk = d; path = !m.wing ? [q, [door[0], q[1]], door] : hx == null ? [q, [q[0], hy], [door[0], hy], door] : [q, [hx, q[1]], [hx, hy], [door[0], hy], door]; } }
       }
+      if (m.wing) continue;
       const c = r.cores.find((x) => x.mod === m) || { ev: 1, stair: true };
       drawCore(M, m.core, c, spec);
     }
@@ -372,10 +391,11 @@ AP.SPFloor = (() => {
       M.poly('A-EVAC', path, false, { w: 1.8, arrow: true, ok: walk <= wl });
       M.text('A-EVAC', [path[0][0], path[0][1] + (northHigh ? -0.9 : 0.9)], `피난 ${fmt(walk, 1)}m / ${wl}m`, 0.55, { fill: walk <= wl ? '#15803d' : '#dc2626', bg: '#fff' });
     }
+    const nCore = f.mods.filter((m) => m.core).length;
     const check = {
       walk, walkLim: wl, walkOK: walk <= wl + 1e-6, unreach: 0,
-      comp: n + f.mods.length, compMax, compLim: limit, compOK: compMax <= limit + 1e-6, sprinkler, compKind: '세대·계단실별',
-      stairs: f.mods.length, stairsReq: f.mods.length, units: n, corr: '계단실형(복도 없음)', refuge: f.k >= 4, issues: [],
+      comp: n + nCore, compMax, compLim: limit, compOK: compMax <= limit + 1e-6, sprinkler, compKind: '세대·계단실별',
+      stairs: nCore, stairsReq: nCore, units: n, corr: r.tower ? '코어 홀(층당 4세대 이하)' : '계단실형(복도 없음)', refuge: f.k >= 4, issues: [],
     };
     if (!check.walkOK) check.issues.push(`보행거리 ${fmt(walk, 1)}m > ${wl}m`);
     if (!check.compOK) check.issues.push(`세대 면적 ${fmt(compMax, 0)}㎡ > 방화구획 ${fmt(limit, 0)}㎡ — 세대 안 구획 필요`);
@@ -424,8 +444,8 @@ AP.SPFloor = (() => {
     if (Bs.lineRing && Bs.lineRing !== Bs.ring) M.polyW('A-LINE', Bs.lineRing, true);
     if (r.pk && r.pk.Bm) M.polyW('A-BSMT', r.pk.Bm, true, { dash: true });
     if (r.dongs) {
-      for (const d of r.dongs) for (const m of d.mods) { M.rect('A-BLDG', m.rect, { fill: '#ffffff', w: 2 }); M.text('A-TEXT', [(m.rect[0] + m.rect[2]) / 2, (m.rect[1] + m.rect[3]) / 2 - 1.2], `${m.floors}F`, 0.8); }
-      for (const d of r.dongs) M.text('A-TITLE', [(d.u0 + d.u1) / 2 * st, (d.v0 + d.v1) / 2 * st + 0.6], `${d.no}동`, 1.3, { bold: true });
+      for (const d of r.dongs) for (const m of d.mods) { M.rect('A-BLDG', m.rect, { fill: '#ffffff', w: 2 }); if (m.hubMod) continue; M.text('A-TEXT', [(m.rect[0] + m.rect[2]) / 2, (m.rect[1] + m.rect[3]) / 2 - (m.wing ? 0 : 1.2)], `${m.floors}F`, 0.8); }
+      for (const d of r.dongs) if (!d.tower) M.text('A-TITLE', [(d.u0 + d.u1) / 2 * st, (d.v0 + d.v1) / 2 * st + 0.6], `${d.no}동`, 1.3, { bold: true });
     } else {
       const cnt = new Map();
       for (const f of r.floors) for (const x of f.cells) { const k = x.c.iu + ':' + x.c.iv; cnt.set(k, (cnt.get(k) || 0) + 1); }
@@ -440,7 +460,7 @@ AP.SPFloor = (() => {
         if (R && (R[2] - R[0]) * (R[3] - R[1]) * st * st > 6) M.text('A-TEXT', [(R[0] + R[2]) / 2 * st, (R[1] + R[3]) / 2 * st], `${n}F`, 0.9, { bold: true });
       }
     }
-    for (const c of r.cores) M.rect('A-CORE', coreRect(c, st), { fill: '#1f2937' });
+    for (const c of r.cores) { const q = coreRect(c, st); M.rect('A-CORE', q, { fill: r.tower ? '#ffffff' : '#1f2937' }); if (r.tower) M.text('A-TITLE', [(q[0] + q[2]) / 2, (q[1] + q[3]) / 2], `${c.mod.dong.no}동`, 1.3, { bold: true }); }
     if (r.pk && r.pk.ramp) { M.polyW('A-RAMP', r.pk.ramp.ring, true, { hatch: true }); M.polyW('A-RAMP', [r.pk.ramp.top, r.pk.ramp.bot], false, { arrow: true }); }
     return { M, site: true };
   }
