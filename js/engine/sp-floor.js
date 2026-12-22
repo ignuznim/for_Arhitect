@@ -65,7 +65,9 @@ AP.SPFloor = (() => {
       let r;
       if (along === 'v') { const xx = S[2] + 0.2 + Math.floor(i / 2) * (e + 0.2), yy = y1 - e - 0.2 - (i % 2) * (e + 0.2); r = [xx, yy, xx + e, yy + e]; }
       else { const yy = S[3] + 0.2 + Math.floor(i / 2) * (e + 0.2), xx = x1 - e - 0.2 - (i % 2) * (e + 0.2); r = [xx, yy, xx + e, yy + e]; }
-      if (r[0] < x0 - 1e-6 || r[2] > x1 + 1e-6 || r[1] < y0 - 1e-6 || r[3] > y1 + 1e-6) break;
+      const bad = (q) => q[0] < x0 - 1e-6 || q[2] > x1 + 1e-6 || q[1] < y0 - 1e-6 || q[3] > y1 + 1e-6;
+      // 계단 옆에 안 들어가면(좁고 긴 코어) 계단 끝 쪽에 한 줄로
+      if (bad(r)) { r = along === 'v' ? [x0 + 0.2 + i * (e + 0.2), y1 - e - 0.2, x0 + (i + 1) * (e + 0.2), y1 - 0.2] : [x1 - e - 0.2, y0 + 0.2 + i * (e + 0.2), x1 - 0.2, y0 + (i + 1) * (e + 0.2)]; if (bad(r) || (along === 'v' ? r[1] < S[3] : r[0] < S[2])) break; }
       ev.push(r);
       M.rect('A-ELEV', r); M.line('A-ELEV', [r[0], r[1]], [r[2], r[3]]); M.line('A-ELEV', [r[0], r[3]], [r[2], r[1]]);
     }
@@ -339,7 +341,7 @@ AP.SPFloor = (() => {
         const c = [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2 - 0.8];
         M.text('A-TEXT', c, `${un.t.name}`, 0.7);
         M.text('A-TEXT', [c[0], c[1] - 0.95], `전용 ${fmt(un.t.excl, 1)}㎡ · 바닥 ${fmt(ar, 1)}㎡`, 0.38, { fill: '#64748b' });
-        units.push({ t: un.t, area: ar, mod: m });
+        units.push({ t: un.t, area: ar, mod: m, poly: un.poly });
         compMax = Math.max(compMax, ar);
         // 대피공간(4층 이상) — 남쪽 바깥 모서리 발코니 쪽 2㎡(1.4 × 1.5)
         if (f.k >= 4) {
@@ -555,12 +557,15 @@ AP.SPFloor = (() => {
     const texts = s.texts.map((t) => Object.assign({}, t, { x: t.x - t.h * 0.3 * String(t.s).length }));
     return AP.DXF.write(LAYERS, s.ents.concat(texts));
   }
-  async function dwg(Bs, r, title) {
+  const dwg = (Bs, r, title) => { const s = sheets(Bs, r, title); return toDwg({ ents: s.ents, texts: s.texts.map((t) => Object.assign({}, t, { al: 'c' })) }, LAYERS); };
+  /* 도형·문자(mm) → DWG(AutoCAD 2018). 문자 al: l·c·r(세로는 가운데), rot: 라디안 */
+  async function toDwg(s, layers) {
     const m = await AP.DXF.acad();
-    const s = sheets(Bs, r, title);
     const doc = new m.CadDocument();
+    doc.header.insUnits = 4; // mm
+    for (const st of doc.textStyles) st.filename = 'malgun.ttf'; // 기본 글꼴(txt.shx)은 한글이 '?'로 나옴
     const L = {};
-    for (const l of LAYERS) { const x = new m.Layer(l.name); x.color = new m.Color(l.color); doc.layers.add(x); L[l.name] = x; }
+    for (const l of layers) { const x = new m.Layer(l.name); x.color = new m.Color(l.color); doc.layers.add(x); L[l.name] = x; }
     for (const e of s.ents) {
       if (e.pts.length < 2) continue;
       if (e.pts.length === 2 && !e.closed) { const ln = new m.Line(new m.XYZ(e.pts[0][0], e.pts[0][1], 0), new m.XYZ(e.pts[1][0], e.pts[1][1], 0)); ln.layer = L[e.l]; doc.entities.add(ln); continue; }
@@ -568,12 +573,17 @@ AP.SPFloor = (() => {
       pl.isClosed = !!e.closed; pl.layer = L[e.l]; doc.entities.add(pl);
     }
     for (const t of s.texts) {
-      const x = new m.TextEntity(t.s);
-      x.height = t.h; x.insertPoint = new m.XYZ(t.x - t.h * 0.3 * String(t.s).length, t.y - t.h / 2, 0); x.layer = L[t.l] || L['A-TEXT'];
+      if (!String(t.s).trim()) continue;
+      const x = new m.TextEntity(String(t.s)), w = t.w || t.h * 0.6 * String(t.s).length, k = t.al === 'c' ? 0.5 : t.al === 'r' ? 1 : 0, c = Math.cos(t.rot || 0), n = Math.sin(t.rot || 0);
+      x.height = t.h; x.rotation = t.rot || 0;
+      x.horizontalAlignment = t.al === 'c' ? 1 : t.al === 'r' ? 2 : 0; x.verticalAlignment = 2;
+      x.alignmentPoint = new m.XYZ(t.x, t.y, 0);
+      x.insertPoint = new m.XYZ(t.x - w * k * c + t.h / 2 * n, t.y - w * k * n - t.h / 2 * c, 0);
+      x.layer = L[t.l] || L['A-TEXT'];
       doc.entities.add(x);
     }
     return m.DwgWriter.writeToBuffer(doc);
   }
 
-  return { walkLim, coreCells, model, floorsOf, review, adopt, svgOf, dxf, dwg, sheets, LAYERS, _t: { maxRect, subdivide } };
+  return { walkLim, coreCells, model, floorsOf, review, adopt, svgOf, dxf, dwg, toDwg, sheets, LAYERS, _t: { maxRect, subdivide } };
 })();

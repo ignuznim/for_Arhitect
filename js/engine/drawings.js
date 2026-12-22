@@ -1,6 +1,6 @@
 /* 도면 관리(중간설계~)
  *  - 도면 목록: 표준 도면 구성(설계 단계·층수 기준)을 만들고 번호·축척·상태·리비전을 관리
- *  - 발행: 선택한 도면을 목적·수신처와 함께 발행 → 리비전 증가, 송부서 기록
+ *  - 발행: 선택한 도면을 목적·수신처와 함께 발행 → DWG 생성(dwg-issue.js), 리비전 증가, 송부서 기록
  *  - 인쇄용 시트: 도면 목록표·건축개요(A3 가로, 표제란 포함), 도면 송부서(A4)
  */
 window.AP = window.AP || {};
@@ -13,7 +13,7 @@ AP.Drawings = (() => {
   const STAGES = [{ id: 'sd', name: '계획설계' }, { id: 'dd', name: '중간설계' }, { id: 'cd', name: '실시설계' }];
   const STATUS = [{ id: 'todo', name: '작성 전' }, { id: 'doing', name: '작성 중' }, { id: 'review', name: '검토 중' }, { id: 'done', name: '완료' }];
   const PURPOSE = ['검토용', '협의용', '심의용', '허가용', '입찰용', '시공용'];
-  const SIZES = ['A0', 'A1', 'A2', 'A3'];
+  const SIZE = 'A3'; // 도면 크기는 A3로 고정
   const ORDER = { sd: 0, dd: 1, cd: 2 };
 
   function state(p) {
@@ -22,6 +22,8 @@ AP.Drawings = (() => {
     d.meta = Object.assign({ office: '', architect: '', projNo: '', stage: 'dd', structure: '', mainUse: '', ba: '' }, d.meta);
     d.sheets = d.sheets || [];
     d.issues = d.issues || [];
+    for (const s of d.sheets) s.size = SIZE;
+    for (const x of d.issues) for (const s of x.sheets) s.size = SIZE;
     return d;
   }
 
@@ -29,9 +31,9 @@ AP.Drawings = (() => {
   function standard(p, st, review) {
     const sc = review.scale || {};
     const below = Math.max(0, Math.round(+sc.floorsBelow || 0)), above = Math.max(1, Math.round(+sc.floorsAbove || 1));
-    const plan = st === 'sd' ? '1/200' : '1/100';
+    const plan = '1/200'; // A3 기준. 발행할 때 A3에 들어가는 축척으로 맞춤
     const L = [];
-    const add = (stage, disc, no, title, scale = 'NONE', size = 'A1') => { if (ORDER[stage] <= ORDER[st]) L.push({ disc, no, title, scale, size }); };
+    const add = (stage, disc, no, title, scale = 'NONE', size = SIZE) => { if (ORDER[stage] <= ORDER[st]) L.push({ disc, no, title, scale, size }); };
     add('sd', 'A', 'A-001', '표지');
     add('sd', 'A', 'A-002', '도면 목록');
     add('sd', 'A', 'A-003', '건축 개요');
@@ -261,5 +263,5 @@ AP.Drawings = (() => {
       <h1>${esc(title)}</h1>${body}</div>${titleBlock(p, d, no, title, 'NONE')}</div></section>`);
   }
 
-  return { board, DISC, STAGES, STATUS, PURPOSE, SIZES, state, standard, addStandard, sort, issue, unissue, lastIssue, toCSV, listSheet, overviewSheet, transmittal };
+  return { board, DISC, STAGES, STATUS, PURPOSE, SIZE, state, standard, addStandard, sort, issue, unissue, lastIssue, toCSV, listSheet, overviewSheet, transmittal };
 })();

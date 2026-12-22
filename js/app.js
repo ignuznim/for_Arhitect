@@ -841,14 +841,15 @@
       </div>
       ${list.length ? `<table class="tbl dwg-tbl"><thead><tr>
           <th><input type="checkbox" data-dwgsel-all ${list.every((s) => sel.has(s.id)) ? 'checked' : ''} title="모두 선택"></th>
-          <th>분야</th><th>도면번호</th><th>도면명</th><th>축척</th><th>크기</th><th>상태</th><th class="num">Rev</th><th>최종 발행</th><th>비고</th><th></th></tr></thead><tbody>
+          <th>분야</th><th>도면번호</th><th>도면명</th><th>축척</th><th>크기</th><th>CAD</th><th>상태</th><th class="num">Rev</th><th>최종 발행</th><th>비고</th><th></th></tr></thead><tbody>
         ${list.map((s) => `<tr class="${sel.has(s.id) ? 'hl' : ''} st-${s.status}">
           <td><input type="checkbox" data-dwgsel="${s.id}" ${sel.has(s.id) ? 'checked' : ''}></td>
           <td><select data-dwg="${s.id}" data-k="disc">${opt(D.DISC.map((x) => [x.id, `${x.id} ${x.name}`]), s.disc)}</select></td>
           <td><input value="${esc(s.no)}" data-dwg="${s.id}" data-k="no" class="dwg-no"></td>
           <td><input value="${esc(s.title)}" data-dwg="${s.id}" data-k="title"></td>
           <td><input value="${esc(s.scale)}" data-dwg="${s.id}" data-k="scale" class="dwg-sc"></td>
-          <td><select data-dwg="${s.id}" data-k="size">${opt(D.SIZES.map((x) => [x, x]), s.size)}</select></td>
+          <td class="num">${D.SIZE}</td>
+          <td class="small">${AP.DwgIssue.kindOf(s) ? '자동 작도' : '<span class="muted">도곽만</span>'}</td>
           <td><select data-dwg="${s.id}" data-k="status">${opt(D.STATUS.map((x) => [x.id, x.name]), s.status)}</select></td>
           <td class="num">${s.rev == null ? '<span class="muted">-</span>' : `<b title="${esc((s.revs || []).map((v) => `Rev.${v.rev} ${v.date} ${v.desc}`).join('\n'))}">${s.rev}</b>`}</td>
           <td class="num small">${esc(D.lastIssue(s)) || '<span class="muted">-</span>'}</td>
@@ -864,14 +865,14 @@
         <select id="isPurpose">${opt(D.PURPOSE.map((x) => [x, x]), state.isLast ? state.isLast.purpose : '검토용')}</select>
         <input id="isTo" value="${esc(state.isLast ? state.isLast.to : '')}" placeholder="수신처 (예: ○○구청 건축과, 구조 협력사)">
         <input id="isNote" placeholder="메모 (예: 1차 보완 반영)">
-        <button class="primary" data-act="dwg-issue" ${sel.size ? '' : 'disabled'}>선택 도면 발행 (${sel.size}장)</button>
+        <button class="primary" data-act="dwg-issue" ${sel.size ? '' : 'disabled'}>선택 도면 발행 · DWG 받기 (${sel.size}장)</button>
       </div>
-      <p class="small muted">발행하면 선택한 도면의 리비전이 올라가고(최초 0), 송부서로 인쇄할 수 있는 기록이 남습니다.</p>
+      <p class="small muted">발행하면 선택한 도면이 A3 도곽·표제란을 갖춘 CAD 파일(DWG) 하나로 만들어져 내려받아지고, 리비전이 올라갑니다(최초 0). '자동 작도'는 04 배치 계획에서 적용한(없으면 고른) 안으로 그리고 A3에 들어가는 축척으로 맞춥니다. '도곽만'은 내용이 빈 도곽이라 CAD에서 직접 그려야 합니다.</p>
       ${d.issues.length ? `<table class="tbl"><thead><tr><th>발행일</th><th>목적</th><th>수신처</th><th>도면</th><th>메모</th><th></th></tr></thead><tbody>
         ${d.issues.map((x) => `<tr><td class="num">${esc(x.date)}</td><td>${esc(x.purpose)}</td><td>${esc(x.to || '-')}</td>
           <td title="${esc(x.sheets.map((s) => `${s.no} ${s.title} Rev.${s.rev}`).join('\n'))}">${x.sheets.length}장 <span class="muted small">${esc(x.sheets.slice(0, 3).map((s) => s.no).join(', '))}${x.sheets.length > 3 ? ' …' : ''}</span></td>
           <td>${esc(x.note)}</td>
-          <td class="row gap"><button class="small" data-act="dwg-print-tr" data-id="${x.id}">송부서</button><button class="x" data-act="dwg-unissue" data-id="${x.id}" title="발행 취소">×</button></td></tr>`).join('')}
+          <td><div class="row gap"><button class="small" data-act="dwg-again" data-id="${x.id}" title="지금 설계안으로 다시 만듭니다">DWG</button><button class="small" data-act="dwg-print-tr" data-id="${x.id}">송부서</button><button class="x" data-act="dwg-unissue" data-id="${x.id}" title="발행 취소">×</button></div></td></tr>`).join('')}
       </tbody></table>` : ''}
     </section>
     ${fold('dwg-meta', '표제란 · 개요 정보', `
@@ -887,6 +888,21 @@
       <p class="small muted">표제란과 건축개요 시트에 들어갑니다. 건축면적은 비우면 3D 모형 [법규 검토에 반영] 값을 씁니다.</p>
       <div class="row gap"><button data-act="dwg-print-ov">건축개요 시트 인쇄 (A3)</button><button data-act="dwg-print-list" ${d.sheets.length ? '' : 'disabled'}>도면 목록표 인쇄 (A3)</button></div>
 `, { note: '도면 표제란·건축개요 시트에 들어가는 설계사·프로젝트 정보' })}`;
+  }
+
+  /* 발행 도면 → DWG 한 파일로 내려받기 */
+  async function issueDwg(p, rec, btn) {
+    const d = AP.Drawings.state(p), sheets = rec.sheets.map((r) => { const s = d.sheets.find((x) => x.id === r.id); return s && { s, r }; }).filter(Boolean).map((x) => x.s);
+    if (!sheets.length) { toast('목록에 남아 있는 도면이 없습니다.'); return false; }
+    btn.disabled = true; btn.textContent = 'DWG 만드는 중…';
+    await new Promise((f) => setTimeout(f, 40));
+    try {
+      const q = await AP.DwgIssue.dwg(p, sheets, rec);
+      AP.Fig.save(`${p.name}_${rec.purpose}_${rec.date}.dwg`, new Blob([q.buf], { type: 'application/acad' }));
+      const empty = q.info.filter((x) => !x.body);
+      toast(`${sheets.length}장을 DWG로 만들었습니다.${empty.length ? ` 이 중 ${empty.length}장은 도곽만 있습니다(${empty.slice(0, 4).map((x) => x.no).join(', ')}${empty.length > 4 ? ' …' : ''}).` : ''}`);
+      return true;
+    } catch (e) { console.error(e); toast('DWG를 만들지 못해 발행하지 않았습니다. (' + (e.message || e) + ')'); return false; }
   }
 
   /* 인쇄용 시트를 새 창에서 열기 */
@@ -1100,7 +1116,7 @@
       }
       case 'dwg-add': {
         const d = AP.Drawings.state(p), f = state.dwgFilter && state.dwgFilter !== 'all' ? state.dwgFilter : 'A';
-        d.sheets.push({ id: 'dw_' + AP.uid(), disc: f, no: `${f}-`, title: '', scale: '1/100', size: 'A1', status: 'todo', rev: null, revs: [], note: '' });
+        d.sheets.push({ id: 'dw_' + AP.uid(), disc: f, no: `${f}-`, title: '', scale: '1/100', size: AP.Drawings.SIZE, status: 'todo', rev: null, revs: [], note: '' });
         save(p); render(); break;
       }
       case 'dwg-del': {
@@ -1116,9 +1132,12 @@
         const ids = [...(state.dwgSel || [])];
         const rec = AP.Drawings.issue(p, ids, { date: $('#isDate').value, purpose: $('#isPurpose').value, to: $('#isTo').value.trim(), note: $('#isNote').value.trim() });
         if (!rec) break;
+        const ok = await issueDwg(p, rec, b);
+        if (!ok) { AP.Drawings.unissue(p, rec.id); save(p); render(); break; }
         state.isLast = { purpose: rec.purpose, to: rec.to };
-        state.dwgSel = new Set(); save(p); toast(`${rec.sheets.length}장을 ${rec.purpose}으로 발행했습니다.`); render(); break;
+        state.dwgSel = new Set(); save(p); render(); break;
       }
+      case 'dwg-again': { const rec = AP.Drawings.state(p).issues.find((x) => x.id === b.dataset.id); if (rec) { await issueDwg(p, rec, b); save(p); render(); } break; }
       case 'dwg-unissue':
         if (!confirm('이 발행 기록을 지우고 리비전을 되돌릴까요?')) break;
         AP.Drawings.unissue(p, b.dataset.id); save(p); render(); break;

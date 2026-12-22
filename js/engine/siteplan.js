@@ -1279,8 +1279,8 @@ AP.SitePlan = (() => {
   function altTable(r, g) {
     if (!r.alts) return '';
     const sel = g.opt[r.id].ori || 'auto', m = r.alts[0];
-    return `<div class="sp-altw"><table class="tbl sp-alt"><thead><tr><th>배치 대안</th><th>동</th><th>층</th><th>연면적</th><th>용적률</th><th>${r.sc.kind === 'offi' ? '호실' : '세대'}</th><th>남향</th><th>맞통풍</th><th>분할 효율</th><th>점수</th></tr></thead><tbody>
-      ${r.alts.map((x) => `<tr ${x.on ? 'class="on"' : ''}><th>${ORI[x.k]}${x.on ? ' ✓' : ''}${x.issues ? `<br><span class="small muted">확인 ${x.issues}건</span>` : ''}</th><td class="num">${x.bars}</td><td class="num">${x.N}</td><td class="num">${fmt(x.gfa, 0)}㎡${x.k !== 'max' ? `<br><span class="small muted">${x.gfa >= m.gfa ? '+' : ''}${fmt((x.gfa / m.gfa - 1) * 100, 0)}%</span>` : ''}</td><td class="num">${fmt(x.far, 0)}%</td><td class="num">${x.units}</td><td class="num">${pct(x.qual.S, x.units)}</td><td class="num">${pct(x.qual.cross, x.units)}</td><td class="num">${fmt(x.qual.eff * 100, 0)}%</td><td class="num">${fmt(x.q * 100, 0)}</td></tr>`).join('')}
+    return `<div class="sp-altw"><table class="tbl sp-alt"><thead><tr><th>배치 대안</th><th>규모</th><th>연면적<br>용적률</th><th>${r.sc.kind === 'offi' ? '호실' : '세대'}</th><th>남향<br>맞통풍</th><th>분할<br>효율</th><th>점수</th></tr></thead><tbody>
+      ${r.alts.map((x) => `<tr ${x.on ? 'class="on"' : ''}><th>${ORI[x.k]}${x.on ? ' ✓' : ''}${x.issues ? `<br><span class="small muted">확인 ${x.issues}건</span>` : ''}</th><td class="num">${x.bars}동<br>${x.N}층</td><td class="num">${fmt(x.gfa, 0)}㎡<br>${fmt(x.far, 0)}%${x.k !== 'max' ? ` <span class="small muted">(${x.gfa >= m.gfa ? '+' : ''}${fmt((x.gfa / m.gfa - 1) * 100, 0)}%)</span>` : ''}</td><td class="num">${x.units}</td><td class="num">${pct(x.qual.S, x.units)}<br>${pct(x.qual.cross, x.units)}</td><td class="num">${fmt(x.qual.eff * 100, 0)}%</td><td class="num">${fmt(x.q * 100, 0)}</td></tr>`).join('')}
       </tbody></table></div>
       <div class="sp-qual small"><label class="fld inl"><span>배치 기준</span><select data-sp-o="${r.id}.ori">${[['auto', '자동 비교'], ['max', '최대 볼륨'], ['bars', '여러 동(동마다 코어)']].map(([v, t]) => `<option value="${v}" ${sel === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
         ${sel === 'auto' ? `<label class="fld inl"><span>허용 연면적 감소</span><input type="number" min="0" max="60" step="1" class="w5" data-sp-f="loss" value="${esc(g.loss)}"> %</label>` : ''}${r.oriMiss ? `<span class="warn-line">고른 배치(${ORI[sel]})는 이 대지에 놓을 수 없어 최대 볼륨을 보여 줍니다.</span>` : ''}
@@ -1347,6 +1347,13 @@ AP.SitePlan = (() => {
     return S.res;
   }
   const selected = (p, R) => { const g = settings(p); return (R.list || []).find((r) => r.id === g.sel && r.ok) || R.best; };
+
+  /* 도면 발행용 현재 안: 계획안으로 적용한 안, 없으면 고른 안 */
+  function current(p) {
+    const R = compute(p); if (!R || R.err || !R.list) return null;
+    const g = settings(p), r0 = (g.applied && R.list.find((x) => x.id === g.applied.id && x.ok)) || selected(p, R);
+    return r0 ? { R, r0, r: AP.SPDesign.result(p, R, r0, { parkReq }) || r0 } : null;
+  }
 
   /* ── 적용 ─────────────────────────────────────── */
   function apply(p, r) {
@@ -1754,19 +1761,19 @@ AP.SitePlan = (() => {
         <td>${rd.road ? `<input type="number" step="0.5" min="0" class="w5" data-sp-roadw="${e.i}" value="${esc(rd.w)}"> m` : '<span class="muted">인접 대지</span>'}</td>
         <td class="num">${r && r.setback ? fmt(r.setback.ds[e.i], 2) : '-'}</td><td class="num">${fmt(+g.bsmt || 0, 2)}</td></tr>`;
     }).join('');
-    const parts = (d.parts || []).length > 1 ? `<table class="tbl sp-zone"><thead><tr><th>용도지역</th><th>면적</th><th>건폐율</th><th>용적률</th></tr></thead><tbody>
+    const parts = (d.parts || []).length > 1 ? `<div class="tbl-scroll"><table class="tbl sp-zone"><thead><tr><th>용도지역</th><th>면적</th><th>건폐율</th><th>용적률</th></tr></thead><tbody>
       ${d.parts.map((z) => `<tr><td>${esc(z.name)}</td><td class="num">${fmt(z.area, 2)}㎡</td><td class="num">${fmt(z.bcr)}%</td><td class="num">${fmt(z.far)}%</td></tr>`).join('')}
-      <tr class="sum"><td>가중평균</td><td class="num">${fmt(d.parts.reduce((a, z) => a + z.area, 0), 2)}㎡</td><td class="num">${fmt(Bs.kB * 100, 2)}%</td><td class="num">${fmt(Bs.kF * 100, 2)}%</td></tr></tbody></table>
+      <tr class="sum"><td>가중평균</td><td class="num">${fmt(d.parts.reduce((a, z) => a + z.area, 0), 2)}㎡</td><td class="num">${fmt(Bs.kB * 100, 2)}%</td><td class="num">${fmt(Bs.kF * 100, 2)}%</td></tr></tbody></table></div>
       <p class="small muted">${d.mode === 'avg' ? '가장 작은 부분이 330㎡ 이하 — 각 부분 상한의 면적 가중평균(국토계획법 제84조 제1항). 그 밖의 건축 제한(용도 등)은 가장 넓은 부분 기준.' : '가장 작은 부분이 330㎡ 초과 — 부분별 상한을 각각 적용해야 하며, 여기서는 그 합계(= 면적 가중평균과 같은 값)를 대지 전체 한도로 씁니다. 부분별 한도 안에 배치되는지 도면에서 확인하세요.'}</p>` : '';
-    const zrows = Bs.ZG ? `<table class="tbl sp-zone"><thead><tr><th>용도지역(배치 칸 기준)</th><th>면적㎡</th>${Bs.zcap ? '<th>건축면적 한도 / 이 안</th><th>연면적 한도 / 이 안</th>' : '<th>이 안 건축면적</th><th>이 안 연면적</th>'}<th>최고높이</th></tr></thead><tbody>
+    const zrows = Bs.ZG ? `<div class="tbl-scroll"><table class="tbl sp-zone"><thead><tr><th>용도지역(배치 칸 기준)</th><th>면적㎡</th>${Bs.zcap ? '<th>건축면적 한도 / 이 안</th><th>연면적 한도 / 이 안</th>' : '<th>이 안 건축면적</th><th>이 안 연면적</th>'}<th>최고높이</th></tr></thead><tbody>
       ${Object.entries(Bs.zArea).map(([z, a]) => { const c = Bs.zcap && Bs.zcap[z], u = (r && r.zoneUse && r.zoneUse[z]) || null;
         return `<tr><td>${esc((AP.zoneByCode(z) || {}).name || z)}</td><td class="num">${fmt(a, 1)}</td><td class="num">${c ? `${fmt(c.ba, 1)} / ` : ''}${u ? fmt(u.ba, 1) : '-'}</td><td class="num">${c ? `${fmt(c.gfa, 1)} / ` : ''}${u ? fmt(u.gfa, 1) : '-'}</td>
-          <td><input type="number" step="1" min="0" class="w5" data-sp-zh="${esc(z)}" value="${esc(g.zoneH[z] ?? '')}" placeholder="없음" title="지구단위계획 등으로 정한 이 지역의 최고높이"> m</td></tr>`; }).join('')}</tbody></table>
+          <td><input type="number" step="1" min="0" class="w5" data-sp-zh="${esc(z)}" value="${esc(g.zoneH[z] ?? '')}" placeholder="없음" title="지구단위계획 등으로 정한 이 지역의 최고높이"> m</td></tr>`; }).join('')}</tbody></table></div>
       <p class="small muted">${Bs.zcap ? '부분별 적용 — 각 용도지역 안의 건축면적·연면적이 그 지역 한도를 넘지 않게 배치했습니다.' : '가중평균 적용 — 대지 전체 한도로 배치하고, 정북 일조·채광은 칸이 속한 지역 기준으로 걸었습니다.'}${Bs.ZG.manual ? ' 도형 없이 면적만 입력한 필지가 있어 지역 구분이 개략입니다.' : ''}</p>` : '';
     const rowsT = R.list.map((x) => {
       const on = r && x.id === r.id, best = R.best && x.id === R.best.id;
       if (!x.ok) return `<tr class="sp-off"><td>${esc(x.name)}</td><td colspan="10" class="muted">${esc(x.issues.join(' · '))}</td></tr>`;
-      return `<tr class="${on ? 'on' : ''}" data-sp-sel="${x.id}"><td><b>${esc(x.short || x.sc.short)}</b>${best ? ' <span class="chip ok">최대</span>' : ''}<br><span class="small muted">${esc(x.type)}</span></td>
+      return `<tr class="${on ? 'on' : ''}" data-sp-sel="${x.id}"><td><b>${esc(x.short || x.sc.short)}</b>${best ? ' <span class="chip ok sp-best">최대</span>' : ''}<br><span class="small muted">${esc(x.type)}</span></td>
         <td class="num">${fmt(x.ba, 1)}<br><span class="small muted">${fmt(x.bcr, 2)}%</span></td>
         <td class="num">${fmt(x.gfa, 1)}<br><span class="small muted">${fmt(x.far, 2)}%</span></td>
         <td class="num">${x.floorsB ? `B${x.floorsB} / ` : ''}${x.N}F</td><td class="num">${fmt(x.height, 1)}m</td>
@@ -2027,5 +2034,5 @@ AP.SitePlan = (() => {
     if (S.key === sigOf(p) && S.res) draw(); else later();
   }
 
-  return { mount, compute, selected, apply, overview, csv, book, svg, section, localRing, SCHEMES, settings, _S: S, _t: { base, scheme, topFor, placeRect, coreSpec } };
+  return { mount, compute, selected, current, apply, overview, csv, book, svg, section, localRing, SCHEMES, settings, _S: S, _t: { base, scheme, topFor, placeRect, coreSpec } };
 })();
