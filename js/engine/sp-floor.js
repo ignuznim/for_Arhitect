@@ -60,11 +60,11 @@ AP.SPFloor = (() => {
     }
     // 승강기
     const n = c.ev || 0, e = 2.3;
-    const ev = [];
+    const ev = [], fits = Math.floor(((along === 'v' ? w : h) - sw - 0.2) / (e + 0.2) + 1e-6), per = Math.max(2, fits > 0 && Math.ceil(n / 2) > fits ? Math.min(Math.ceil(n / fits), Math.floor((along === 'v' ? h : w) / (e + 0.2))) : 2);
     for (let i = 0; i < n; i++) {
       let r;
-      if (along === 'v') { const xx = S[2] + 0.2 + Math.floor(i / 2) * (e + 0.2), yy = y1 - e - 0.2 - (i % 2) * (e + 0.2); r = [xx, yy, xx + e, yy + e]; }
-      else { const yy = S[3] + 0.2 + Math.floor(i / 2) * (e + 0.2), xx = x1 - e - 0.2 - (i % 2) * (e + 0.2); r = [xx, yy, xx + e, yy + e]; }
+      if (along === 'v') { const xx = S[2] + 0.2 + Math.floor(i / per) * (e + 0.2), yy = y1 - e - 0.2 - (i % per) * (e + 0.2); r = [xx, yy, xx + e, yy + e]; }
+      else { const yy = S[3] + 0.2 + Math.floor(i / per) * (e + 0.2), xx = x1 - e - 0.2 - (i % per) * (e + 0.2); r = [xx, yy, xx + e, yy + e]; }
       const bad = (q) => q[0] < x0 - 1e-6 || q[2] > x1 + 1e-6 || q[1] < y0 - 1e-6 || q[3] > y1 + 1e-6;
       // 계단 옆에 안 들어가면(좁고 긴 코어) 계단 끝 쪽에 한 줄로
       if (bad(r)) { r = along === 'v' ? [x0 + 0.2 + i * (e + 0.2), y1 - e - 0.2, x0 + (i + 1) * (e + 0.2), y1 - 0.2] : [x1 - e - 0.2, y0 + 0.2 + i * (e + 0.2), x1 - 0.2, y0 + (i + 1) * (e + 0.2)]; if (bad(r) || (along === 'v' ? r[1] < S[3] : r[0] < S[2])) break; }
@@ -193,7 +193,9 @@ AP.SPFloor = (() => {
     }
     const minB = Math.ceil(4 / st);
     let restA = 0;
-    groups.forEach((g, gi) => {
+    const wing = r.wing && isUnitUse && !f.n2 ? r.wing : null; // 꺾임 판: 세대·복도 자리가 이미 정해짐
+    if (wing) for (const q of wing.corrs) { M.rect('A-CORR', q, { fill: '#f1f3f6' }); corrs.push({ r: q, kind: `복도 ${AP.SPWing.CORR}m` }); }
+    else groups.forEach((g, gi) => {
       const rest = new Set(g);
       for (let it = 0; it < 14; it++) {
         const R = maxRect(rest, minB);
@@ -206,6 +208,14 @@ AP.SPFloor = (() => {
     });
     const cuts = [];
     let shop = 0;
+    const drawUnit = (u) => {
+      units.push(u);
+      M.rect('A-UNIT', u.r, { fill: sc.kind === 'offi' ? '#eef5ff' : '#eefaf1' });
+      const c = [(u.r[0] + u.r[2]) / 2, (u.r[1] + u.r[3]) / 2], mn = Math.min(u.r[2] - u.r[0], u.r[3] - u.r[1]);
+      M.text('A-TEXT', [c[0], c[1] + (mn >= 4 ? 0.35 : 0)], `${units.length}`, Math.min(0.55, mn * 0.22));
+      if (mn >= 4) M.text('A-TEXT', [c[0], c[1] - 0.5], `${fmt(u.area / 1.08, 1)}㎡`, 0.38, { fill: '#64748b', small: true });
+    };
+    if (wing) for (const q of wing.units) { drawUnit({ r: q, area: (q[2] - q[0]) * (q[3] - q[1]) }); cuts.push(q[2]); }
     for (const rc of rooms) {
       const ar = (rc[2] - rc[0]) * (rc[3] - rc[1]);
       if (f.pil) continue;
@@ -214,11 +224,7 @@ AP.SPFloor = (() => {
         const dv = subdivide(rc, { A, depth: sc.kind === 'offi' ? 6.6 : AP.SPHousing.depthOf(r.unit || 59) }, northIsHighV);
         if (dv.corr) { M.rect('A-CORR', dv.corr, { fill: '#f1f3f6' }); corrs.push({ r: dv.corr, kind: dv.kind }); }
         for (const u of dv.units) {
-          units.push(u);
-          M.rect('A-UNIT', u.r, { fill: sc.kind === 'offi' ? '#eef5ff' : '#eefaf1' });
-          const c = [(u.r[0] + u.r[2]) / 2, (u.r[1] + u.r[3]) / 2], mn = Math.min(u.r[2] - u.r[0], u.r[3] - u.r[1]);
-          M.text('A-TEXT', [c[0], c[1] + (mn >= 4 ? 0.35 : 0)], `${units.length}`, Math.min(0.55, mn * 0.22));
-          if (mn >= 4) M.text('A-TEXT', [c[0], c[1] - 0.5], `${fmt(u.area / 1.08, 1)}㎡`, 0.38, { fill: '#64748b', small: true });
+          drawUnit(u);
           cuts.push(dv.alongU ? u.r[2] : null);
         }
         for (const q of dv.parts) M.rect('A-UNIT', q, { fill: '#f7f7f5', label: '공용' });
