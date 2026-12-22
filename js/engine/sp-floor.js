@@ -167,7 +167,9 @@ AP.SPFloor = (() => {
   function cellFloor(Bs, r, f, opt = {}) {
     const st = Bs.step, M = mk(Bs), sc = r.sc, spec = r.spec, K = AP.SPPlan.key;
     const keys = new Set(f.cells.map((x) => K(x.c.iu, x.c.iv)));
-    const cores = r.cores.map((c) => ({ c, cr: coreCells(c, st) }));
+    // 여러 동이면 이 층까지 올라온 동의 코어만
+    const Cs = r.cores.filter((c) => c.bar == null || keys.has(K(c.r[0], c.r[1])));
+    const cores = Cs.map((c) => ({ c, cr: coreCells(c, st) }));
     const inCore = (u, v) => cores.some(({ cr }) => u >= cr[0] && u < cr[2] && v >= cr[1] && v < cr[3]);
     // 외곽선
     for (const loop of AP.SPPlan.outline(keys).map((l) => AP.SPPlan.smooth(l, 1))) M.poly('A-BLDG', loop.map(([u, v]) => [u * st, v * st]), true, { fill: '#ffffff', w: 2 });
@@ -178,6 +180,15 @@ AP.SPFloor = (() => {
     const isUnitUse = (sc.housing || sc.kind === 'offi') && f.use === sc.use && !f.pil;
     // 주상복합 주거층 안 근린생활 칸(f.n2)은 따로 나눔
     const groups = f.n2 && isUnitUse ? [[...free].filter((k) => !f.n2.has(k)), [...free].filter((k) => f.n2.has(k))] : [[...free]];
+    // 여러 동: 코어가 있는 토막과 없는 토막을 먼저 나눔 — 세대 줄이 판 깊이를 다 쓰도록
+    const shopG = groups.length > 1 ? 1 : -1;
+    if (r.bars && isUnitUse) {
+      const byU = Math.abs(Bs.toW(0, 1)[1] - Bs.toW(0, 0)[1]) >= Math.abs(Bs.toW(1, 0)[1] - Bs.toW(0, 0)[1]); // 판이 u 방향으로 긺
+      const barAt = new Map(f.cells.map((x) => [K(x.c.iu, x.c.iv), x.bar]));
+      const seg = new Set(cores.flatMap(({ c, cr }) => { const o = []; for (let t = byU ? cr[0] : cr[1]; t < (byU ? cr[2] : cr[3]); t++) o.push(c.bar + '|' + t); return o; }));
+      const at = (k) => seg.has(barAt.get(k) + '|' + k.split(':')[byU ? 0 : 1]);
+      const g0 = groups[0]; groups[0] = g0.filter((k) => !at(k)); groups.push(g0.filter(at));
+    }
     const minB = Math.ceil(4 / st);
     let restA = 0;
     groups.forEach((g, gi) => {
@@ -186,7 +197,7 @@ AP.SPFloor = (() => {
         const R = maxRect(rest, minB);
         if (!R || (R[2] - R[0]) * (R[3] - R[1]) * st * st < 24) break;
         for (let u = R[0]; u < R[2]; u++) for (let v = R[1]; v < R[3]; v++) rest.delete(K(u, v));
-        const rc = R.map((x) => x * st); if (gi) rc.shop = true;
+        const rc = R.map((x) => x * st); if (gi === shopG) rc.shop = true;
         rooms.push(rc);
       }
       restA += rest.size * st * st;
@@ -242,7 +253,7 @@ AP.SPFloor = (() => {
       if (L0) drawStalls(M, L0);
     }
     // 코어
-    const cd = r.cores.map((c) => drawCore(M, coreRect(c, st), c, spec));
+    const cd = Cs.map((c) => drawCore(M, coreRect(c, st), c, spec));
     // 방화구획
     const sprinkler = r.N >= 6 || (opt.sprinkler ?? false);
     const limit = AP.SPPlan.compartLimit(Bs.p, f.k, { sprinkler, nonComb: true });
@@ -256,7 +267,7 @@ AP.SPFloor = (() => {
     const check = {
       walk: w.max, walkLim: wl, walkOK: w.max <= wl + 1e-6, unreach: w.unreach,
       comp: comp.n, compMax: comp.max, compLim: limit, compOK: comp.max <= limit + 1e-6, sprinkler,
-      stairs: r.cores.filter((c) => c.stair).length, stairsReq: spec.stairs,
+      stairs: Cs.filter((c) => c.stair).length, stairsReq: r.bars ? Math.max(1, r.bars.filter((b) => Cs.some((c) => c.bar === b.i)).reduce((a, b) => a + (f.k >= 3 && b.needStairs >= 2 && f.cells.filter((x) => x.bar === b.i).length * st * st - Cs.filter((c) => c.bar === b.i).reduce((q, c) => q + c.area, 0) >= 300 ? 2 : 1), 0)) : spec.stairs,
       units: isUnitUse ? units.length : f.use === 'n2' ? units.length : null, corr: [...new Set(corrs.map((x) => x.kind))].join(', '),
       rest: restA, issues: [], q: Q,
     };
