@@ -134,6 +134,7 @@ async function parcel({ pnu, x, y }) {
     pnu, ring, jibun: jibun || c0.ldCodeNm && `${c0.ldCodeNm} ${c0.mnnmSlno || ''}` || '',
     area: c0.lndpclAr ? +c0.lndpclAr : null,
     landCategory: c0.lndcgrCodeNm || '',
+    jiga: +c0.pblntfPclnd || null, jigaYear: c0.stdrYear || '',
     roadSide: c0.roadSideCodeNm || '',
     landUse: uses.map((u) => ({ name: u.prposAreaDstrcCodeNm, conflict: u.cnflcAtNm || '' })),
   };

@@ -2,7 +2,7 @@
  *  - 하나의 도면 모델 {ents, texts, check}을 화면(SVG)·DWG·DXF가 함께 씀
  *  - 오피스텔·다세대: 판을 직사각형으로 나눠 중복도(1.8m)·편복도(1.2m)와 호실(전용 × 1.08)을 나눔(영 제48조)
  *  - 아파트: 계단실형 모듈(코어 1 + 2세대), 세대별 대피공간(영 제46조 제4항)
- *  - 근생: 가로 약 7m 점포 단위, 업무: 개방형
+ *  - 근생: 1층은 도로 쪽 점포 + 뒤쪽 창고, 2층부터 복도로 닿는 임대 칸, 업무: 개방형, 창고: 도크·하역장·기둥 간격
  *  - 피난: 바닥 격자 최단 경로(AP.SPPlan.walk) — 가장 먼 곳에서 직통계단까지 경로를 그림(영 제34조)
  *  - 방화구획: 층별 면적 한도(영 제46조, 스프링클러 3배)로 나누고, 호실 경계벽에 맞춤
  */
@@ -121,16 +121,16 @@ AP.SPFloor = (() => {
     const [a0, b0, a1, b1] = rc, Lu = a1 - a0, Lv = b1 - b0;
     const alongU = Lu >= Lv, len = alongU ? Lu : Lv, dep = alongU ? Lv : Lu;
     const out = { units: [], corr: null, kind: '', parts: [] };
-    const A = o.A, td = o.depth;
+    const A = o.A, td = o.depth, cw = o.cw || 1.8, sw = o.sw || 1.2;
     // 복도 방향 좌표 → 직사각형
     const R = (s0, s1, d0, d1) => (alongU ? [a0 + s0, b0 + d0, a0 + s1, b0 + d1] : [a0 + d0, b0 + s0, a0 + d1, b0 + s1]);
     let rows = [];
-    if (dep >= 2 * td * 0.72 + 1.8) { const sd = (dep - 1.8) / 2; rows = [[0, sd], [sd + 1.8, dep]]; out.corr = R(0, len, sd, sd + 1.8); out.kind = '중복도 1.8m'; }
-    else if (dep >= td * 0.6 + 1.2) {
+    if (dep >= 2 * td * 0.72 + cw) { const sd = (dep - cw) / 2; rows = [[0, sd], [sd + cw, dep]]; out.corr = R(0, len, sd, sd + cw); out.kind = `중복도 ${cw}m`; }
+    else if (dep >= td * 0.6 + sw) {
       // 편복도는 북쪽(남향 호실)
       const nHigh = alongU ? northIsHighV : false;
-      if (nHigh) { rows = [[0, dep - 1.2]]; out.corr = R(0, len, dep - 1.2, dep); } else { rows = [[1.2, dep]]; out.corr = R(0, len, 0, 1.2); }
-      out.kind = '편복도 1.2m';
+      if (nHigh) { rows = [[0, dep - sw]]; out.corr = R(0, len, dep - sw, dep); } else { rows = [[sw, dep]]; out.corr = R(0, len, 0, sw); }
+      out.kind = `편복도 ${sw}m`;
     } else { rows = [[0, dep]]; out.kind = '복도 없음(코어 홀 접근)'; }
     for (const [d0, d1] of rows) {
       const sd = d1 - d0, w = A / sd;
@@ -143,6 +143,90 @@ AP.SPFloor = (() => {
     return out;
   }
 
+  /* 근생 점포 나누기
+     1층: 가게는 길에서 보여야 하므로 도로 쪽 변을 따라 폭 6m 안팎으로 나누고, 깊이 15m를 넘는 뒤쪽은 창고·주방·하역으로 둠
+     2층부터: 길에서 바로 들어가지 못하므로 코어에서 복도로 닿는 100㎡ 안팎 임대 칸 — 판이 작으면 한 층을 한 임차인이 씀 */
+  function shopSplit(Bs, rc, k) {
+    const L = [rc[2] - rc[0], rc[3] - rc[1]], ar = L[0] * L[1], o0 = Bs.toW(0, 0);
+    if (k > 1) {
+      if (ar < 220) return { shops: [{ r: rc, t: '임대' }], back: [] };
+      const dv = subdivide(rc, { A: 100, depth: 9 }, false);
+      if (dv.units.length) return { shops: dv.units.map((u) => ({ r: u.r, t: '임대' })), corr: dv.corr, back: dv.parts };
+      return { shops: [{ r: rc, t: '임대' }], back: [] };
+    }
+    let best = null;
+    for (const [i, n] of [[0, [-1, 0]], [1, [1, 0]], [2, [0, -1]], [3, [0, 1]]]) {
+      const w = Bs.toW(...n), c = Bs.toW(...[[rc[0], (rc[1] + rc[3]) / 2], [rc[2], (rc[1] + rc[3]) / 2], [(rc[0] + rc[2]) / 2, rc[1]], [(rc[0] + rc[2]) / 2, rc[3]]][i]);
+      for (const e of Bs.E) if (Bs.rd[e.i].road) {
+        const dot = (w[0] - o0[0]) * e.out[0] + (w[1] - o0[1]) * e.out[1]; if (dot < 0.7) continue;
+        const s = F.segDist(c, e.a, e.b) - Math.min(20, +Bs.rd[e.i].w || 0) * 0.3 - (i < 2 ? L[1] : L[0]) * 0.1;
+        if (!best || s < best.s) best = { s, i };
+      }
+    }
+    const i = best ? best.i : L[0] >= L[1] ? 2 : 0, vert = i < 2, len = vert ? L[1] : L[0], dep = vert ? L[0] : L[1], d = dep > 18 ? 15 : dep;
+    const n = Math.max(1, Math.round(len / (d > 10 ? 6 : 7))), ww = len / n;
+    const box = (a, b, x, y) => (i === 0 ? [rc[0] + x, rc[1] + a, rc[0] + y, rc[1] + b] : i === 1 ? [rc[2] - y, rc[1] + a, rc[2] - x, rc[1] + b] : i === 2 ? [rc[0] + a, rc[1] + x, rc[0] + b, rc[1] + y] : [rc[0] + a, rc[3] - y, rc[0] + b, rc[3] - x]);
+    return { shops: Array.from({ length: n }, (_, j) => ({ r: box(j * ww, (j + 1) * ww, 0, d), t: '점포' })), back: dep > d ? [box(0, len, d, dep)] : [], front: true };
+  }
+  /* 한 층의 실 구성을 여러 덩어리에 나눔: 큰 실부터 큰 덩어리에 채우고, 자투리는 앞 실에 붙임 → rooms 순서대로 [[이름, 면적]…] */
+  function allot(rooms, list) {
+    const A = rooms.map((q) => (q[2] - q[0]) * (q[3] - q[1])), T = A.reduce((a, b) => a + b, 0), tot = list.reduce((a, x) => a + x[1], 0);
+    const z = list.map((x) => [x[0], x[1] / tot * T]).sort((a, b) => b[1] - a[1]), out = rooms.map(() => []);
+    let i = 0;
+    for (const j of A.map((_, k) => k).sort((a, b) => A[b] - A[a])) {
+      let left = A[j];
+      while (left > 0.01) {
+        while (i < z.length - 1 && z[i][1] < 0.01) i++;
+        const last = i === z.length - 1, tiny = Math.max(20, A[j] * 0.15);
+        let t = last ? left : Math.min(left, z[i][1]);
+        if (left - t < tiny) t = left; // 남는 자리가 너무 작으면 이 실이 다 씀
+        if (t < tiny && out[j].length) { out[j][out[j].length - 1][1] += t; } else out[j].push([z[i][0], t]);
+        z[i][1] = last ? z[i][1] : Math.max(0, z[i][1] - t); left -= t;
+      }
+    }
+    return out;
+  }
+  /* 용도별 실 구성(자료표의 이름·비율)대로 한 판을 나눔: 첫 실은 길이 방향으로 크게, 나머지는 남은 띠에 쌓음. 넓은 실에는 기둥 자리 */
+  function zoneRoom(M, rc, list, span) {
+    const L = [rc[2] - rc[0], rc[3] - rc[1]], u = L[0] >= L[1], tot = list.reduce((a, x) => a + x[1], 0);
+    const box = (a, b, c, d) => (u ? [rc[0] + a * L[0], rc[1] + c * L[1], rc[0] + b * L[0], rc[1] + d * L[1]] : [rc[0] + c * L[0], rc[1] + a * L[1], rc[0] + d * L[0], rc[1] + b * L[1]]);
+    const big = list.slice().sort((a, b) => b[1] - a[1]), k = big[0][1] / tot, out = [[big[0][0], box(0, k, 0, 1), true]];
+    let c = 0; for (const x of big.slice(1)) { const d = x[1] / tot / (1 - k); out.push([x[0], box(k, 1, c, c + d)]); c += d; }
+    for (const [t, q, main] of out) {
+      const w = q[2] - q[0], h = q[3] - q[1], s = Math.min(0.8, Math.min(w, h) * 0.22, w / Math.max(4, t.length) * 1.1), m = [(q[0] + q[2]) / 2, (q[1] + q[3]) / 2];
+      M.rect('A-UNIT', q, { fill: main ? '#eef5ff' : '#f7f7f5' });
+      if (span && w * h > span * span * 2) { const nx = Math.max(1, Math.round(w / span)), ny = Math.max(1, Math.round(h / span)); for (let i = 0; i <= nx; i++) for (let j = 0; j <= ny; j++) { const x = Math.min(q[2] - 0.35, Math.max(q[0] + 0.35, q[0] + i * w / nx)), y = Math.min(q[3] - 0.35, Math.max(q[1] + 0.35, q[1] + j * h / ny)); M.rect('A-CORE', [x - 0.3, y - 0.3, x + 0.3, y + 0.3], { fill: '#1f2937' }); } }
+      M.text('A-TEXT', m, t, s, { bg: '#fff' }); M.text('A-TEXT', [m[0], m[1] - s * 1.5], `${fmt(w * h, 0)}㎡`, s * 0.7, { fill: '#64748b', bg: '#fff' });
+    }
+  }
+  /* 물류창고 한 칸: 마당 쪽에 도크·하역장, 반대쪽에 사무·부속, 가운데는 11m 안팎 기둥 간격의 보관 공간 */
+  function whRoom(Bs, M, rc, r, k, rooms) {
+    const e = r.yard && Bs.E[r.yard.e], o0 = Bs.toW(0, 0), dirs = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+    const i = e ? dirs.map((n, j) => { const w = Bs.toW(...n); return [(w[0] - o0[0]) * e.out[0] + (w[1] - o0[1]) * e.out[1], j]; }).sort((a, b) => b[0] - a[0])[0][1] : 2;
+    const L = [rc[2] - rc[0], rc[3] - rc[1]], vert = i < 2, len = vert ? L[1] : L[0], dep = vert ? L[0] : L[1], ar = L[0] * L[1];
+    const box = (a, b, x, y) => (i === 0 ? [rc[0] + x, rc[1] + a, rc[0] + y, rc[1] + b] : i === 1 ? [rc[2] - y, rc[1] + a, rc[2] - x, rc[1] + b] : i === 2 ? [rc[0] + a, rc[1] + x, rc[0] + b, rc[1] + y] : [rc[0] + a, rc[3] - y, rc[0] + b, rc[3] - x]);
+    M.rect('A-UNIT', rc, { fill: '#f3f6fb' });
+    const mid = (q) => [(q[0] + q[2]) / 2, (q[1] + q[3]) / 2];
+    let docks = 0;
+    // 건물 앞선(도크가 붙는 선)까지의 거리 — 앞에 코어 옆 띠가 있으면 그 띠까지 하역장으로 쓰고 도크는 앞선에만 둠
+    const front = (q) => (i === 0 ? q[0] : i === 1 ? -q[2] : i === 2 ? q[1] : -q[3]), gap = front(rc) - Math.min(...rooms.map(front));
+    if (dep <= 12 && gap < 1.5 && len > 6 && rooms.some((q) => q !== rc && front(q) > front(rc) + 1.5)) {
+      M.rect('A-UNIT', rc, { fill: '#fff6e8' });
+      if (k === 1) { docks = Math.floor(len / 4); for (let j = 0; j < docks; j++) M.rect('A-UNIT', box(j * 4 + 0.6, j * 4 + 3.4, 0, 1.2), { fill: '#fde2b8' }); }
+      M.text('A-TEXT', mid(rc), k === 1 ? `하역장 · 도크 ${docks}개` : '하역장', 0.8, { bg: '#fff' });
+      return docks;
+    }
+    if (dep > 26 && len > 20) {
+      const back = gap > 1.5, dk = box(0, len, 0, back ? Math.max(3, 9 - gap) : 9); M.rect('A-UNIT', dk, { fill: '#fff6e8' });
+      if (k === 1 && !back) { docks = Math.floor(len / 4); for (let j = 0; j < docks; j++) { const q = box(j * 4 + 0.6, j * 4 + 3.4, 0, 1.2); M.rect('A-UNIT', q, { fill: '#fde2b8' }); } }
+      M.text('A-TEXT', mid(dk), k === 1 ? (back ? '하역장' : `하역장 9m · 도크 ${docks}개(4m 간격)`) : '화물 승강기 앞 하역장', 0.9, { bg: '#fff' });
+      if (k === 1) { const of = box(0, Math.min(len, 24), dep - 7, dep); M.rect('A-UNIT', of, { fill: '#eef5ff' }); M.text('A-TEXT', mid(of), '사무·휴게·화장실', 0.8); }
+    }
+    const nx = Math.max(1, Math.round(L[0] / 11)), ny = Math.max(1, Math.round(L[1] / 11));
+    if (ar > 300) for (let a = 0; a <= nx; a++) for (let b = 0; b <= ny; b++) { const x = Math.min(rc[2] - 0.4, Math.max(rc[0] + 0.4, rc[0] + a * L[0] / nx)), y = Math.min(rc[3] - 0.4, Math.max(rc[1] + 0.4, rc[1] + b * L[1] / ny)); M.rect('A-CORE', [x - 0.4, y - 0.4, x + 0.4, y + 0.4], { fill: '#1f2937' }); }
+    M.text('A-TEXT', mid(rc), `보관 ${fmt(ar, 0)}㎡${ar > 300 ? ` · 기둥 ${fmt(L[0] / nx, 1)}×${fmt(L[1] / ny, 1)}m` : ''}`, Math.min(1, L[0] / 14), { bg: '#fff' });
+    return docks;
+  }
   /* 호실·세대의 향과 통풍: 외기에 면한 변(칸 밖)을 찾아 세계 좌표 방향으로
      향 = 외기 면 중 가장 남쪽을 보는 면(정남 ±45° 남향, ±135° 안 동·서향, 나머지 북향)
      통풍 = 마주 보는 두 면이 외기(또는 한 면 외기 + 반대편 편복도 너머 외기) → 맞통풍, 이웃한 두 면 → 2면 개방, 한 면 → 단방향 */
@@ -185,7 +269,7 @@ AP.SPFloor = (() => {
     const st = Bs.step, M = mk(Bs), sc = r.sc, spec = r.spec, K = AP.SPPlan.key;
     const keys = new Set(f.cells.map((x) => K(x.c.iu, x.c.iv)));
     // 여러 동이면 이 층까지 올라온 동의 코어만
-    const Cs = r.cores.filter((c) => c.bar == null || keys.has(K(c.r[0], c.r[1])));
+    const Cs = r.cores.filter((c) => (c.bar == null && !f.partial) || keys.has(K(c.r[0], c.r[1])));
     const cores = Cs.map((c) => ({ c, cr: coreCells(c, st) }));
     const inCore = (u, v) => cores.some(({ cr }) => u >= cr[0] && u < cr[2] && v >= cr[1] && v < cr[3]);
     // 외곽선
@@ -194,7 +278,7 @@ AP.SPFloor = (() => {
     // 북쪽이 v 큰 쪽인지
     const dW = Bs.toW(0, 1), northIsHighV = dW[1] > 0;
     const units = [], rooms = [], corrs = [], shops = [];
-    const isUnitUse = (sc.housing || sc.kind === 'offi') && f.use === sc.use && !f.pil;
+    const isUnitUse = (sc.housing || sc.kind === 'offi' || sc.room) && f.use === sc.use && !f.pil && !f.open;
     // 주상복합 주거층 안 근린생활 칸(f.n2)은 따로 나눔
     const groups = f.n2 && isUnitUse ? [[...free].filter((k) => !f.n2.has(k)), [...free].filter((k) => f.n2.has(k))] : [[...free]];
     // 여러 동: 코어가 있는 토막과 없는 토막을 먼저 나눔 — 세대 줄이 판 깊이를 다 쓰도록
@@ -206,15 +290,16 @@ AP.SPFloor = (() => {
       const at = (k) => seg.has(barAt.get(k) + '|' + k.split(':')[byU ? 0 : 1]);
       const g0 = groups[0]; groups[0] = g0.filter((k) => !at(k)); groups.push(g0.filter(at));
     }
-    const minB = Math.ceil(4 / st);
+    const minB = Math.ceil(4 / st), strip = isUnitUse ? minB : Math.ceil(2.4 / st); // 실이 줄지은 층이 아니면 계단 옆 좁은 띠도 창고·통로로 씀
     let restA = 0;
     const wing = r.wing && isUnitUse && !f.n2 ? r.wing : null; // 꺾임 판: 세대·복도 자리가 이미 정해짐
     if (wing) for (const q of wing.corrs) { M.rect('A-CORR', q, { fill: '#f1f3f6' }); corrs.push({ r: q, kind: `복도 ${AP.SPWing.CORR}m` }); }
     else groups.forEach((g, gi) => {
       const rest = new Set(g);
       for (let it = 0; it < 14; it++) {
-        const R = maxRect(rest, minB);
-        if (!R || (R[2] - R[0]) * (R[3] - R[1]) * st * st < 24) break;
+        let R = maxRect(rest, minB); const big = (q, m) => q && (q[2] - q[0]) * (q[3] - q[1]) * st * st >= m;
+        if (!big(R, 24)) R = strip < minB ? maxRect(rest, strip) : null;
+        if (!big(R, 12)) break;
         for (let u = R[0]; u < R[2]; u++) for (let v = R[1]; v < R[3]; v++) rest.delete(K(u, v));
         const rc = R.map((x) => x * st); if (gi === shopG) rc.shop = true;
         rooms.push(rc);
@@ -222,10 +307,10 @@ AP.SPFloor = (() => {
       restA += rest.size * st * st;
     });
     const cuts = [];
-    let shop = 0;
+    let shop = 0, docks = 0, zones = null;
     const drawUnit = (u) => {
       units.push(u);
-      M.rect('A-UNIT', u.r, { fill: sc.kind === 'offi' ? '#eef5ff' : '#eefaf1' });
+      M.rect('A-UNIT', u.r, { fill: sc.kind === 'offi' || sc.room ? '#eef5ff' : '#eefaf1' });
       const c = [(u.r[0] + u.r[2]) / 2, (u.r[1] + u.r[3]) / 2], mn = Math.min(u.r[2] - u.r[0], u.r[3] - u.r[1]);
       M.text('A-TEXT', [c[0], c[1] + (mn >= 4 ? 0.35 : 0)], `${units.length}`, Math.min(0.55, mn * 0.22));
       if (mn >= 4) M.text('A-TEXT', [c[0], c[1] - 0.5], `${fmt(u.area / 1.08, 1)}㎡`, 0.38, { fill: '#64748b', small: true });
@@ -236,7 +321,7 @@ AP.SPFloor = (() => {
       if (f.pil) continue;
       if (isUnitUse && !rc.shop) {
         const A = (r.unit || 26) * 1.08;
-        const dv = subdivide(rc, { A, depth: sc.kind === 'offi' ? 6.6 : AP.SPHousing.depthOf(r.unit || 59) }, northIsHighV);
+        const dv = subdivide(rc, { A, cw: sc.room && sc.room.cw, sw: sc.room && sc.room.sw, depth: sc.room ? sc.room.d : sc.kind === 'offi' ? 6.6 : AP.SPHousing.depthOf(r.unit || 59) }, northIsHighV);
         if (dv.corr) { M.rect('A-CORR', dv.corr, { fill: '#f1f3f6' }); corrs.push({ r: dv.corr, kind: dv.kind }); }
         for (const u of dv.units) {
           drawUnit(u);
@@ -244,19 +329,23 @@ AP.SPFloor = (() => {
         }
         for (const q of dv.parts) M.rect('A-UNIT', q, { fill: '#f7f7f5', label: '공용' });
       } else if (f.use === 'n2' || rc.shop) {
-        const alongU = rc[2] - rc[0] >= rc[3] - rc[1], len = alongU ? rc[2] - rc[0] : rc[3] - rc[1];
-        const n = Math.max(1, Math.round(len / 7)), ww = len / n;
-        for (let i = 0; i < n; i++) {
-          const q = alongU ? [rc[0] + i * ww, rc[1], rc[0] + (i + 1) * ww, rc[3]] : [rc[0], rc[1] + i * ww, rc[2], rc[1] + (i + 1) * ww];
+        const sp = Math.min(rc[2] - rc[0], rc[3] - rc[1]) < 3.9 ? { shops: [], back: [rc] } : shopSplit(Bs, rc, f.k);
+        if (sp.corr) { M.rect('A-CORR', sp.corr, { fill: '#f1f3f6' }); corrs.push({ r: sp.corr, kind: '복도 1.8m' }); }
+        for (const { r: q, t } of sp.shops) {
           shop++;
           M.rect('A-UNIT', q, { fill: '#fff6e8' });
-          M.text('A-TEXT', [(q[0] + q[2]) / 2, (q[1] + q[3]) / 2], `근생 ${shop}`, 0.5);
-          M.text('A-TEXT', [(q[0] + q[2]) / 2, (q[1] + q[3]) / 2 - 0.75], `${fmt((q[2] - q[0]) * (q[3] - q[1]), 1)}㎡`, 0.38, { fill: '#64748b' });
+          const h = Math.min(0.5, (q[2] - q[0]) * 0.13);
+          M.text('A-TEXT', [(q[0] + q[2]) / 2, (q[1] + q[3]) / 2], `${t} ${shop}`, h);
+          M.text('A-TEXT', [(q[0] + q[2]) / 2, (q[1] + q[3]) / 2 - 0.75], `${fmt((q[2] - q[0]) * (q[3] - q[1]), 1)}㎡`, h * 0.76, { fill: '#64748b' });
           (isUnitUse ? shops : units).push({ r: q, area: (q[2] - q[0]) * (q[3] - q[1]), shop: true });
         }
+        for (const q of sp.back) { M.rect('A-UNIT', q, { fill: '#f7f7f5' }); M.text('A-TEXT', [(q[0] + q[2]) / 2, (q[1] + q[3]) / 2], f.k === 1 ? '창고·주방·하역' : '공용', 0.42, { fill: '#64748b' }); }
+      } else if (sc.wh) {
+        docks += whRoom(Bs, M, rc, r, f.k, rooms);
       } else {
-        M.rect('A-UNIT', rc, { fill: '#f3f6fb' });
-        M.text('A-TEXT', [(rc[0] + rc[2]) / 2, (rc[1] + rc[3]) / 2], `${sc.id === 'off' ? '업무(개방형)' : '실'} ${fmt(ar, 0)}㎡`, 0.6);
+        const U = AP.USE_PLAN[sc.id] || {}, L = (f.k === 1 && U.g) || U.t || [['실', 1]], open = rooms.filter((q) => !q.shop);
+        zones = zones || allot(open, L);
+        zoneRoom(M, rc, zones[open.indexOf(rc)], U.span);
       }
     }
     // 세대·호실의 향·통풍
@@ -290,7 +379,7 @@ AP.SPFloor = (() => {
     const check = {
       walk: w.max, walkLim: wl, walkOK: w.max <= wl + 1e-6, unreach: w.unreach,
       comp: comp.n, compMax: comp.max, compLim: limit, compOK: comp.max <= limit + 1e-6, sprinkler,
-      stairs: Cs.filter((c) => c.stair).length, stairsReq: r.bars ? Math.max(1, r.bars.filter((b) => Cs.some((c) => c.bar === b.i)).reduce((a, b) => a + (f.k >= 3 && b.needStairs >= 2 && f.cells.filter((x) => x.bar === b.i).length * st * st - Cs.filter((c) => c.bar === b.i).reduce((q, c) => q + c.area, 0) >= 300 ? 2 : 1), 0)) : spec.stairs,
+      stairs: Cs.filter((c) => c.stair).length, stairsReq: r.bars ? Math.max(1, r.bars.filter((b) => Cs.some((c) => c.bar === b.i)).reduce((a, b) => a + (f.k >= 3 && b.needStairs >= 2 && f.cells.filter((x) => x.bar === b.i).length * st * st - Cs.filter((c) => c.bar === b.i).reduce((q, c) => q + c.area, 0) >= 300 ? 2 : 1), 0)) : f.partial && (f.k < 3 || f.area - Cs.reduce((q, c) => q + c.area, 0) < (sc.housing || sc.kind === 'offi' ? 300 : sc.two || 400)) ? 1 : spec.stairs,
       units: isUnitUse ? units.length : f.use === 'n2' ? units.length : null, corr: [...new Set(corrs.map((x) => x.kind))].join(', '),
       rest: restA, issues: [], q: Q,
     };
@@ -300,6 +389,7 @@ AP.SPFloor = (() => {
     if (unitIssue) check.issues.push('호실을 나눌 수 있는 판이 없음');
     if (check.stairs < check.stairsReq) check.issues.push(`직통계단 ${check.stairs}/${check.stairsReq}개소`);
     if (shops.length) check.shops = shops.length;
+    if (docks) { check.docks = docks; check.corr = `도크 ${docks}개`; }
     return { M, check, units, shops, cores: cd, comp };
   }
 
@@ -469,7 +559,7 @@ AP.SPFloor = (() => {
 
   /* ── 층 목록(같은 평면은 묶음) ───────────────── */
   const band = (k) => (k >= 16 ? 'X' : k >= 11 ? 'H' : k >= 4 ? 'M' : k >= 2 ? 'L' : 'G');
-  function sig(f) { return (f.mods ? (f.pil ? 'P' : '') + f.mods.map((m) => m.dong.no + ':' + m.u0 + ':' + (m.f0 || '')).join(',') : f.cells.length + ':' + (f.cells[0] && f.cells[0].c.iu) + ':' + f.use + ':' + (f.pil ? 1 : 0) + ':' + (f.units ?? '') + ':' + (f.n2A || 0)) + ':' + band(f.k); }
+  function sig(f) { return (f.mods ? (f.pil ? 'P' : '') + f.mods.map((m) => m.dong.no + ':' + m.u0 + ':' + (m.f0 || '')).join(',') : f.cells.length + ':' + (f.cells[0] && f.cells[0].c.iu) + ':' + f.use + ':' + (f.pil ? 1 : 0) + ':' + (f.units ?? '') + ':' + (f.n2A || 0) + (f.k === 1 ? 'g' : '') + (f.open ? 'o' : '')) + ':' + band(f.k); }
   function floorsOf(r) {
     const out = [];
     for (const f of r.floors) {
@@ -500,11 +590,11 @@ AP.SPFloor = (() => {
   }
   /* 평면에서 나온 호실 수를 배치안 값으로(오피스텔·다세대) */
   function adopt(Bs, r) {
-    if (r.dongs || !(r.sc.housing || r.sc.kind === 'offi') || !r.unit) return;
+    if (r.dongs || !(r.sc.housing || r.sc.kind === 'offi' || r.sc.room) || !r.unit) return;
     let units = 0, excl = 0, small = 0;
     const q = { n: 0, S: 0, EW: 0, N: 0, cross: 0, corner: 0, single: 0, uA: 0, net: 0, rest: 0 };
     for (const f of r.floors) {
-      if (f.use !== r.sc.use || f.pil) continue;
+      if (f.use !== r.sc.use || f.pil || f.open) continue;
       const m = cellFloor(Bs, r, f);
       for (const k of ['n', 'S', 'EW', 'N', 'cross', 'corner', 'single']) q[k] += m.check.q[k];
       q.uA += m.units.filter((u) => !u.shop).reduce((a, u) => a + u.area, 0);

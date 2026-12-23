@@ -1323,7 +1323,7 @@
       state.addMode = null;
       const first = !L.length;
       L.push({ id: AP.uid(), address: a.road || a.parcel || a.title || '', road: a.road || '', jibun: a.parcel || d.jibun, pnu: d.pnu,
-        lon: a.x ? +a.x : null, lat: a.y ? +a.y : null, area: d.area ?? null, landCategory: d.landCategory || '',
+        lon: a.x ? +a.x : null, lat: a.y ? +a.y : null, area: d.area ?? null, landCategory: d.landCategory || '', jiga: d.jiga ?? null, jigaYear: d.jigaYear || '',
         landUse: d.landUse, zone: parsed.zone || '', zones: parsed.zones, flags: parsed.flags, ring: d.ring || null, include: true, excl: '' });
       // 한 필지에 용도지역이 둘 이상 — 브이월드 용도지역 도형과 겹쳐 지역별 면적을 구함(국토계획법 제84조 산정용)
       let zMsg = '';

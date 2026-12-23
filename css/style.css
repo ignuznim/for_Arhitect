@@ -1129,3 +1129,20 @@ input.w4 { width: 4.5em; } input.w6 { width: 6.5em; }
 .sp-con th{white-space:normal;word-break:keep-all;min-width:9em;text-align:left}
 .sp-con td{min-width:14em}
 .sp-con tr.off th,.sp-con tr.off td{color:var(--muted,#64748b);font-weight:400}
+
+/* 기획 제안 */
+.pp-say{font-size:1.15em;margin:4px 0}
+.pp-top{margin-bottom:12px}
+.pp-top p{margin:4px 0;max-width:80ch}
+.pp-steps{list-style:none;counter-reset:pp;margin:0 0 12px;padding:0;border-top:1px solid var(--line)}
+.pp-steps li{counter-increment:pp;display:grid;grid-template-columns:8.5em 1fr;gap:10px;padding:6px 0;border-bottom:1px solid var(--line)}
+.pp-steps b::before{content:counter(pp) ". ";color:var(--muted);font-weight:400}
+.pp-as td{white-space:normal}
+.pp .tbl{margin:6px 0}
+@media (max-width:600px){.pp-steps li{grid-template-columns:1fr;gap:2px}}
+.chip.warn{border-color:#d99a2b;color:#8a5200;background:var(--warn-bg)}
+.chip.err{border-color:var(--err);color:var(--err);background:var(--err-bg)}
+.chip.info{border-color:var(--info);color:var(--accent-ink);background:var(--info-bg)}
+.pp-use{margin:0 0 10px;max-width:100%;flex-wrap:wrap}
+.pp-use select{max-width:100%}
+.pp-ut td{white-space:normal}

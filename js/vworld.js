@@ -111,6 +111,7 @@ AP.VWorld = {
       pnu, jibun, ring,
       area: c0.lndpclAr ? +c0.lndpclAr : null,
       landCategory: c0.lndcgrCodeNm || '',
+      jiga: +c0.pblntfPclnd || null, jigaYear: c0.stdrYear || '',
       landUse: uses.map((u) => ({ name: u.prposAreaDstrcCodeNm, conflict: u.cnflcAtNm || '' })),
     };
   },
