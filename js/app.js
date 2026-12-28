@@ -104,6 +104,8 @@
     { g: '3 인허가 · 사업 관리', items: [
       ['schedule', '08', '인허가 일정 · 체크리스트', '개략 공정표·단계별 할 일'],
       ['records', '09', '협의 · 기록 · 비용', '보완·협의 기록·연락처·비용'] ] },
+    { g: '직장 생활', foot: true, items: [
+      ['pay', '₩', '급여 계산', '월급·연봉 실수령, 퇴직금, 실업급여, 수당·연차'] ] },
     { g: '관리', foot: true, items: [
       ['law', 'DB', '법규 기준 · DB', '적용 기준일·조항 버전·개정 현황'],
       ['settings', 'SET', '프로젝트 · 설정', '내보내기·저장소·외부 연결'] ] },
@@ -163,9 +165,10 @@
     $('#pageTitle').textContent = state.tab === 'report' ? '법규 검토 보고서' : nav.name || '';
     $('#ctx').innerHTML = contextBar(p);
     const view = $('#view');
-    const fn = { home: viewHome, site: viewSite, review: viewReview, report: viewReport, schedule: viewSchedule, records: viewRecords, drawings: viewDrawings, studio: viewMod, siteplan: viewMod, parking: viewMod, program: viewMod, law: viewLaw, settings: viewSettings }[state.tab] || viewSite;
+    const fn = { home: viewHome, site: viewSite, review: viewReview, report: viewReport, schedule: viewSchedule, records: viewRecords, drawings: viewDrawings, studio: viewMod, siteplan: viewMod, parking: viewMod, program: viewMod, pay: viewMod, law: viewLaw, settings: viewSettings }[state.tab] || viewSite;
     view.innerHTML = fn(p) + (['studio', 'report', 'home'].includes(state.tab) ? '' : stepNav());
     document.body.classList.toggle('home-mode', state.tab === 'home');
+    document.body.classList.toggle('pay-mode', state.tab === 'pay'); // 대지·프로젝트와 상관없는 화면
     if (state.focusAddr) {
       state.focusAddr = false;
       const ai = view.querySelector('[data-addr-q]');
@@ -199,6 +202,7 @@
       <p class="home-msg">${esc(state.msg || '')}</p>
       <div class="home-links">
         <button class="link" data-tab-go="site">주소 없이 직접 입력</button>
+        <span>·</span><button class="link" data-tab-go="pay">급여 계산</button>
         ${others.length ? `<span>·</span><select data-act-sel="open-project"><option value="">이전 프로젝트 열기 (${others.length})</option>${others.map((x) => `<option value="${x.id}">${esc(x.name)} — ${esc(x.site.address || '')}</option>`).join('')}</select>` : ''}
       </div>
     </div>`;
@@ -221,7 +225,7 @@
   }
 
   /* 대지 분석 · 주차 계획 · 평면 구성 — 각 모듈이 #modroot 안을 직접 그리고 이벤트를 처리 */
-  const MODS = { studio: 'SitePage', siteplan: 'SitePlan', parking: 'Parking', program: 'Program' };
+  const MODS = { studio: 'SitePage', siteplan: 'SitePlan', parking: 'Parking', program: 'Program', pay: 'Pay' };
   function viewMod() { return '<div id="modroot" class="modroot"></div>'; }
   const modCtx0 = { current: () => current(), save: (p) => save(p), toast: (m) => toast(m), render: () => render(), caps: () => state.caps || {} };
   AP.SiteGeo.bind(modCtx0);

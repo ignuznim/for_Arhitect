@@ -1146,3 +1146,26 @@ input.w4 { width: 4.5em; } input.w6 { width: 6.5em; }
 .pp-use{margin:0 0 10px;max-width:100%;flex-wrap:wrap}
 .pp-use select{max-width:100%}
 .pp-ut td{white-space:normal}
+
+/* ── 급여 계산 ── */
+body.pay-mode .ctx, body.pay-mode .project-switch { display: none; }
+.nav-group.foot ~ .nav-group.foot { margin-top: 0; }
+.pay-cols { display: grid; grid-template-columns: minmax(280px, 5fr) minmax(0, 7fr); gap: 16px; align-items: start; }
+.pay-form { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px 14px; align-items: start; }
+.pay-form .fld input, .pay-form .fld select { width: 100%; }
+.pay-form .fld input[data-money] { text-align: right; padding-right: 28px; font-variant-numeric: tabular-nums; }
+.pay-form .fld input[type=number] { padding-right: 48px; }
+.pay-chks { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px 16px; }
+.pay-chk { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
+.pay-big { display: flex; flex-direction: column; gap: 2px; margin: 0 0 14px; }
+.pay-big span { color: var(--ink-2); font-size: 13px; }
+.pay-big b { font-size: 30px; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.pay-big small { color: var(--muted); font-size: 13px; }
+.pay-t { display: table; }
+.pay-t tbody th { background: none; border-top: 0; font-weight: 500; white-space: nowrap; }
+.pay-t .num, .pay-list .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.pay-t .sum th, .pay-t .sum td { font-weight: 700; border-top: 1px solid var(--line-2); }
+.pay-list { max-height: 420px; overflow: auto; }
+.pay-list thead th { position: sticky; top: 0; }
+@media (max-width: 900px) { .pay-cols { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 520px) { .pay-form { grid-template-columns: 1fr 1fr; } .pay-t th, .pay-t td { padding: 6px 5px; } }
