@@ -105,6 +105,7 @@
   const V = [['m', '월급 실수령'], ['y', '연봉'], ['s', '퇴직금'], ['u', '실업급여'], ['x', '수당 · 연차']];
   const curY = () => clampY(+S.year || +AP.today().slice(0, 4));
   const money = (k, label, hint, ph) => `<label class="fld"><span>${label}</span><input type="text" inputmode="numeric" data-pay="${k}" data-money value="${S[k] === '' || S[k] == null ? '' : won(+S[k])}" placeholder="${ph || ''}"><em>원</em>${hint ? `<small class="hint">${hint}</small>` : ''}</label>`;
+  const annual = (hint) => `<label class="fld"><span>세전 연봉</span><input type="text" inputmode="numeric" data-pay="annual" data-money value="${won(S.pay * div())}"><em>원</em>${hint ? `<small class="hint">${hint}</small>` : ''}</label>`;
   const num = (k, label, unit, hint, max) => `<label class="fld"><span>${label}</span><input type="number" min="0" ${max ? `max="${max}"` : ''} step="any" data-pay="${k}" value="${esc(S[k])}"><em>${unit}</em>${hint ? `<small class="hint">${hint}</small>` : ''}</label>`;
   const sel = (k, label, L, hint) => `<label class="fld"><span>${label}</span><select data-pay="${k}">${L.map(([v, t]) => `<option value="${v}" ${String(S[k]) === String(v) ? 'selected' : ''}>${t}</option>`).join('')}</select>${hint ? `<small class="hint">${hint}</small>` : ''}</label>`;
   const date = (k, label, hint) => `<label class="fld"><span>${label}</span><input type="date" data-pay="${k}" value="${esc(S[k])}">${hint ? `<small class="hint">${hint}</small>` : ''}</label>`;
@@ -115,10 +116,10 @@
     ${sel('sme', '중소기업 취업자 감면', [[0, '없음'], [90, '청년 90%'], [70, '60세 이상·경력단절·장애인 70%']], '업종·기간 요건은 회사나 세무서에 확인')}`;
   function form() {
     const v = S.v;
-    if (v === 'm') return `${sel('kind', '소득 형태', [['emp', '직장인(4대보험)'], ['free', '프리랜서(3.3%)']])}
-      ${money('pay', '세전 월급', '식대 등 비과세를 넣은 금액')}${money('free', '그중 비과세', '식대는 월 20만원까지')}${yearSel()}${taxOpt()}
+    if (v === 'm') return `${annual(`연봉을 넣으면 월급은 ${div()}로 나눠 채움`)}${money('pay', '세전 월급', '월급으로 넣어도 됨. 식대 등 비과세 포함')}
+      ${sel('kind', '소득 형태', [['emp', '직장인(4대보험)'], ['free', '프리랜서(3.3%)']])}${money('free', '그중 비과세', '식대는 월 20만원까지')}${yearSel()}${taxOpt()}
       ${money('want', '받고 싶은 실수령액', '넣으면 필요한 세전 월급을 거꾸로 계산', '선택')}<div class="pay-chks">${chk('old60', '만 60세 이상(국민연금 내지 않음)')}</div>`;
-    if (v === 'y') return `<label class="fld"><span>세전 연봉</span><input type="text" inputmode="numeric" data-pay="annual" data-money value="${won(S.pay * div())}"><em>원</em></label>
+    if (v === 'y') return `${annual()}
       ${money('cmp', '비교할 연봉', '이직·협상에서 제안받은 금액', '선택')}${money('free', '월 비과세')}${yearSel()}${taxOpt()}
       <div class="pay-chks">${chk('incl', '퇴직금이 들어 있는 연봉(13으로 나눔)')}${chk('old60', '만 60세 이상')}</div>`;
     const common = `${date('start', '입사일')}${date('end', '마지막 근무일')}${money('pay', '세전 월급')}`;
@@ -143,7 +144,7 @@
       if (a.free) return big('실수령', `${won(a.net)}원`, '소득세 3% + 지방소득세 0.3%') + want + rows([['소득세', won(a.tax), '3%'], ['지방소득세', won(a.loc), '소득세의 10%']]) + '<p class="small muted">다음 해 5월 종합소득세 신고 때 실제 세금과 맞춰 돌려받거나 더 냅니다. 회사 지시를 받으며 출퇴근한다면 계약 이름과 상관없이 근로자로 인정될 수 있습니다.</p>';
       const b = net(+S.pay, o, Y2[0]), L = [['국민연금', 'np', S.old60 ? '60세부터 내지 않음' : `${rates(y).np}%${a.base > rates(y).npMax ? ` · 상한 ${man(rates(y).npMax)}원 기준` : ''}`], ['건강보험', 'hi', `${rates(y).hi}%`], ['장기요양', 'lt', `건강보험료의 ${(rates(y).lt / rates(y).hi / 2 * 100).toFixed(2)}%`], ['고용보험', 'ei', `${rates(y).ei}%`],
         ['소득세', 'tax', `간이세액표 ${S.wh}%${a.cut ? ` · 감면 ${won(a.cut)}원` : ''}`], ['지방소득세', 'loc', '소득세의 10%'], ['공제 합계', 'ded', '', 'sum'], ['실수령', 'net', '', 'sum']], d = b.net - a.net;
-      return big('월 실수령', `${won(a.net)}원`, `세전의 ${(a.net / Math.max(1, a.gross) * 100).toFixed(1)}% · 떼는 돈 ${won(a.ded)}원`) + want
+      return big('월 실수령', `${won(a.net)}원`, `연봉 ${man(S.pay * div())}원 · 1년 실수령 ${man(a.net * 12)}원 · 매달 떼는 돈 ${won(a.ded)}원(${(a.ded / Math.max(1, a.gross) * 100).toFixed(1)}%)`) + want
         + `<table class="tbl pay-t"><thead><tr><th></th><th class="num">${y}년</th><th class="num">${Y2[0]}년</th><th>${y}년 근거</th></tr></thead><tbody>${L.map(([n, k, t, c]) => `<tr class="${c || ''}"><th>${n}</th><td class="num">${won(a[k])}</td><td class="num">${won(b[k])}</td><td class="small muted">${t}</td></tr>`).join('')}</tbody></table>
         <p class="small muted">같은 월급이면 ${Y2[0]}년 실수령이 ${d ? `${won(Math.abs(d))}원 ${d < 0 ? '적습니다' : '많습니다'}` : '같습니다'}. 소득세는 매달 어림으로 떼는 금액이고 실제 세금은 연말정산에서 정해집니다.</p>`;
     }
@@ -205,6 +206,8 @@
       let n = raw === '' ? (AUTO.includes(k) ? '' : 0) : +raw;
       if (n !== '') { if (INT.includes(k)) n = Math.floor(n); if (k === 'fam') n = Math.max(1, n); if (k === 'hours') n = Math.min(40, n); if (t.max) n = Math.min(+t.max, n); }
       if (k === 'annual') S.pay = n / div(); else S[k] = n;
+      const twin = { annual: 'pay', pay: 'annual' }[k], el = twin && root.querySelector(`[data-pay=${twin}]`); // 연봉과 월급 칸을 서로 맞춤
+      if (el) el.value = won(twin === 'pay' ? S.pay : S.pay * div());
     }
     keep(); res();
     if (k === 'year') root.querySelector('#payRt').innerHTML = ratesHtml();
